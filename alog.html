@@ -19,7 +19,7 @@ button:disabled{opacity:.5;cursor:wait}:focus-visible{outline:3px solid #f9c678;
 </head>
 <body><main>
 <h1>아티잔 로스팅 로그 편집기</h1>
-<p>원본 .alog에 프로파일의 화력·풍량 이벤트를 적용하고 수정본을 내려받으세요. 파일은 이 브라우저 안에서 처리됩니다.</p>
+<p>원본 .alog에 프로파일의 화력·풍량 이벤트를 적용하고 수정본을 내려받으세요. 수정본을 만들면 노션 배치 기록에도 자동 저장됩니다.</p>
 <form id="editor">
 <div class="field"><label for="file">원본 .alog 파일</label><input id="file" type="file" accept=".alog" required></div>
 <div class="field"><label for="profile">로스팅 프로파일</label><select id="profile" aria-describedby="description"></select><p id="description"></p></div>
@@ -33,6 +33,7 @@ button:disabled{opacity:.5;cursor:wait}:focus-visible{outline:3px solid #f9c678;
 <p id="status" role="status" aria-live="polite"></p>
 </form>
 <section id="result" hidden><h2>수정본</h2><a id="download" class="download" download>수정한 .alog 다운로드</a>
+<p id="notion-status" role="status"></p><a id="notion-record" target="_blank" rel="noopener" hidden>노션 기록 열기</a> <button id="notion-retry" type="button" hidden>노션 저장 다시 시도</button>
 <table><thead><tr><th scope="col">경과</th><th scope="col">유형</th><th scope="col">표시값</th><th scope="col">이벤트</th></tr></thead><tbody id="events"></tbody></table>
 </section>
 </main>
@@ -534,11 +535,71 @@ function convertLog(content, profile, { scale = 10, coolingSeconds = null, durat
 const get = id => document.getElementById(id);
 const form = get('editor'), select = get('profile'), status = get('status'), result = get('result');
 let downloadUrl;
+const notionOrigin = 'https://ccr305d-roast-timer.chicgiant24.chatgpt.site';
+const notionStatus = get('notion-status'), notionRecord = get('notion-record'), notionRetry = get('notion-retry');
+let syncWindow, draft, ready, sent, closeWatcher;
+function finishSync(message, retry = false) {
+  clearInterval(closeWatcher);
+  closeWatcher = undefined;
+  notionStatus.textContent = message;
+  notionRetry.hidden = !retry || !draft;
+}
+function sendRecord() {
+  if (!draft || !ready || sent || !syncWindow || syncWindow.closed) return;
+  sent = true;
+  notionStatus.textContent = '노션에 저장 중입니다.';
+  syncWindow.postMessage({channel:'roast-notion-v1',type:'save',...draft},notionOrigin);
+}
+function openConnection() {
+  syncWindow?.close();
+  clearInterval(closeWatcher);
+  ready = sent = false;
+  notionRetry.hidden = true;
+  syncWindow = window.open(notionOrigin+'/alog-connect','roast-notion-connect','popup,width=480,height=360');
+  if (!syncWindow) {
+    finishSync('팝업이 차단되었습니다. 허용한 뒤 노션 저장을 다시 시도하세요.', true);
+    return;
+  }
+  notionStatus.textContent = '노션 연결을 확인하고 있습니다.';
+  closeWatcher = setInterval(() => {
+    if (syncWindow.closed) finishSync('노션 연결 창이 닫혔습니다. 기록을 확인하거나 저장을 다시 시도하세요.', true);
+  }, 700);
+}
+notionRetry.addEventListener('click',openConnection);
+window.addEventListener('message', event => {
+  const data = event.data;
+  if (event.origin!==notionOrigin || event.source!==syncWindow || data?.channel!=='roast-notion-v1') return;
+  if (data.type==='ready') {
+    ready = true;
+    sendRecord();
+  } else if (data.type==='signin') {
+    notionStatus.textContent = '연결 창에서 ChatGPT에 로그인해 주세요.';
+    notionRetry.hidden = !draft;
+  } else if (data.type==='saved' && sent && typeof data.url==='string') {
+    const url = new URL(data.url);
+    if (url.protocol!=='https:' || !['notion.so','www.notion.so','app.notion.com'].includes(url.hostname)) {
+      finishSync('저장은 완료되었으나 기록 링크를 표시할 수 없습니다.');
+    } else {
+      notionRecord.href = url.href;
+      notionRecord.hidden = false;
+      finishSync(data.updated ? '기존 노션 배치 기록을 업데이트했습니다.' : '새 노션 배치 기록을 저장했습니다.');
+    }
+    draft = undefined;
+    syncWindow.close();
+  } else if (data.type==='error' && sent) {
+    finishSync(data.message || '노션 저장에 실패했습니다.',true);
+  }
+});
 for (const name of Object.keys(profiles)) select.add(new Option(name,name));
 select.value = '오토_시티+';
 function describe() { get('description').textContent = profiles[select.value].description; }
 function clearResult() {
   result.hidden = true;
+  draft = undefined;
+  syncWindow?.close();
+  syncWindow = undefined;
+  finishSync('');
+  notionRecord.hidden = true;
   if (downloadUrl) URL.revokeObjectURL(downloadUrl);
   downloadUrl = undefined;
   get('download').removeAttribute('href');
@@ -562,7 +623,9 @@ form.addEventListener('submit', async e => {
   status.textContent = '로그를 읽고 있습니다.';
   try {
     if (!file || !file.name.toLowerCase().endsWith('.alog')) throw new Error('.alog 파일을 선택해 주세요.');
-    const converted = convertLog(await file.text(),profiles[name],options);
+    openConnection();
+    const raw = await file.text();
+    const converted = convertLog(raw,profiles[name],options);
     downloadUrl = URL.createObjectURL(new Blob([converted.output],{type:'application/octet-stream'}));
     const link = get('download');
     link.href = downloadUrl;
@@ -577,8 +640,13 @@ form.addEventListener('submit', async e => {
     });
     get('events').replaceChildren(...rows);
     result.hidden = false;
+    draft = {raw,profile:name};
+    if (!syncWindow || syncWindow.closed || !ready) notionRetry.hidden = false;
+    sendRecord();
     status.textContent = `이벤트 ${rows.length}개를 기록했습니다.` + (converted.replaced ? ' 기존 사용자 이벤트를 교체했습니다.' : '');
   } catch (error) {
+    syncWindow?.close();
+    finishSync('');
     status.className = 'error';
     status.textContent = error.message;
   } finally { fields.forEach(field => field.disabled = false); }
