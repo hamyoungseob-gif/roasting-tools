@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아티잔 로스팅 로그 편집기</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101418;color:#edf3f5;line-height:1.55}
+*{box-sizing:border-box}body{margin:0}main{max-width:760px;margin:auto;padding:clamp(16px,5vw,44px)}
+h1{font-size:clamp(1.55rem,4vw,2.2rem);line-height:1.2;margin:0 0 .65rem}h2{font-size:1.15rem;margin:0 0 12px}
+p{margin:.4rem 0 1rem;color:#becbd0}form,section{background:#192128;border:1px solid #34414a;border-radius:16px;padding:clamp(15px,3vw,25px);margin:18px 0}
+label{display:block;font-weight:650;margin:0 0 6px}input,select,button,a.download{font:inherit}input,select{width:100%;padding:10px;background:#10181d;color:inherit;border:1px solid #53626c;border-radius:8px}
+select{appearance:none;padding-right:35px;background:linear-gradient(45deg,transparent 50%,#a9bdc3 50%) right 18px center/6px 6px no-repeat,linear-gradient(135deg,#a9bdc3 50%,transparent 50%) right 12px center/6px 6px no-repeat,#10181d}input::file-selector-button{font:inherit;background:#30454b;color:#f2ffff;border:0;border-radius:5px;padding:4px 9px;margin-right:9px}
+.field{margin-bottom:14px}details{margin:16px 0}summary{cursor:pointer;color:#a8e9dd}.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+button,a.download{display:inline-block;background:#86deca;color:#10221e;border:0;border-radius:8px;padding:10px 15px;font-weight:750;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}:focus-visible{outline:3px solid #f9c678;outline-offset:3px}
+#status{margin:.8rem 0 0;overflow-wrap:anywhere}#status.error{color:#ffb7ad}#description{font-size:.9rem;margin-top:6px}table{width:100%;border-collapse:collapse;margin-top:13px}th,td{text-align:left;padding:7px 4px;border-bottom:1px solid #34414a;overflow-wrap:anywhere}th{color:#abd4ce}
+</style>
+</head>
+<body><main>
+<h1>아티잔 로스팅 로그 편집기</h1>
+<p>원본 .alog에 프로파일의 화력·풍량 이벤트를 적용하고 수정본을 내려받으세요. 파일은 이 브라우저 안에서 처리됩니다.</p>
+<form id="editor">
+<div class="field"><label for="file">원본 .alog 파일</label><input id="file" type="file" accept=".alog" required></div>
+<div class="field"><label for="profile">로스팅 프로파일</label><select id="profile" aria-describedby="description"></select><p id="description"></p></div>
+<details><summary>배율 및 냉각 설정</summary><div class="options">
+<div><label for="scale">화력·풍량 배율</label><input id="scale" type="number" min="0.01" max="100" step="any" value="10" required></div>
+<div><label for="cooling">냉각 시작 (초)</label><input id="cooling" type="number" min="0" step="any" placeholder="프로파일 기준"></div>
+<div><label for="duration">냉각 시간 (초)</label><input id="duration" type="number" min="0" step="any" placeholder="프로파일 기준"></div>
+</div></details>
+<p>수정본에서는 기존 사용자 이벤트가 선택한 프로파일 이벤트로 바뀝니다.</p>
+<button id="convert" type="submit">수정본 만들기</button>
+<p id="status" role="status" aria-live="polite"></p>
+</form>
+<section id="result" hidden><h2>수정본</h2><a id="download" class="download" download>수정한 .alog 다운로드</a>
+<table><thead><tr><th scope="col">경과</th><th scope="col">유형</th><th scope="col">표시값</th><th scope="col">이벤트</th></tr></thead><tbody id="events"></tbody></table>
+</section>
+</main>
+<script type="module">
+const profiles = {
+  "Auto": {
+    "description": "CCR-305D 기본 자동 모드 (화력 6 고정, 풍량 8->6->4)",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 6,
+        "fan": 8,
+        "note": "오토 시작"
+      },
+      {
+        "time": 90,
+        "heat": 6,
+        "fan": 6,
+        "note": "풍량 6 자동 전환"
+      },
+      {
+        "time": 180,
+        "heat": 6,
+        "fan": 4,
+        "note": "풍량 4 자동 전환"
+      }
+    ]
+  },
+  "Manual_Light": {
+    "description": "수동 약배전 예시 (초반 저화력 건조 후 화력 상승)",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 4,
+        "fan": 8,
+        "note": "수동 투입 (건조 구간)"
+      },
+      {
+        "time": 90,
+        "heat": 6,
+        "fan": 7,
+        "note": "화력 상승 / 풍량 조절"
+      },
+      {
+        "time": 180,
+        "heat": 7,
+        "fan": 5,
+        "note": "메일라드 진입"
+      },
+      {
+        "time": 270,
+        "heat": 5,
+        "fan": 5,
+        "note": "1차 크랙 전 화력 하향"
+      }
+    ]
+  },
+  "Manual_Medium": {
+    "description": "수동 중배전 예시 (안정적 화력 유지 후 후반 감열)",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 5,
+        "fan": 8,
+        "note": "수동 투입"
+      },
+      {
+        "time": 120,
+        "heat": 6,
+        "fan": 6,
+        "note": "풍량 하향 / 화력 상승"
+      },
+      {
+        "time": 240,
+        "heat": 6,
+        "fan": 4,
+        "note": "풍량 4 고정"
+      },
+      {
+        "time": 330,
+        "heat": 4,
+        "fan": 4,
+        "note": "디벨롭 감열"
+      }
+    ]
+  },
+  "커피볶는원시인": {
+    "description": "80g · 11:00 종료",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 6,
+        "fan": 3
+      },
+      {
+        "time": 480,
+        "heat": 8,
+        "fan": 1
+      }
+    ],
+    "ProfileCoolingDurationSec": 0,
+    "ProfileCoolingSec": 660
+  },
+  "오토_시티+": {
+    "description": "80g · FC 시작 후 약 40초 냉각",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 6,
+        "fan": 8
+      },
+      {
+        "time": 90,
+        "fan": 6
+      },
+      {
+        "time": 180,
+        "fan": 4
+      }
+    ],
+    "ProfileCoolingDurationSec": 360,
+    "CoolingAfterFirstCrackSec": 40
+  },
+  "오토_시나몬": {
+    "description": "80g · FC 시작 후 20–30초 냉각 (기본 25초)",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 6,
+        "fan": 8
+      },
+      {
+        "time": 90,
+        "fan": 6
+      },
+      {
+        "time": 180,
+        "fan": 4
+      }
+    ],
+    "ProfileCoolingDurationSec": 360,
+    "CoolingAfterFirstCrackSec": 25
+  },
+  "레딧_수동_01": {
+    "description": "수동 · 7:30 냉각",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 4,
+        "fan": 8
+      },
+      {
+        "time": 180,
+        "fan": 4
+      },
+      {
+        "time": 300,
+        "heat": 6
+      },
+      {
+        "time": 390,
+        "heat": 8
+      }
+    ],
+    "ProfileCoolingDurationSec": 0,
+    "ProfileCoolingSec": 450
+  },
+  "레딧_수동_02": {
+    "description": "수동 · 10:00 냉각",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 4,
+        "fan": 8
+      },
+      {
+        "time": 120,
+        "heat": 5,
+        "fan": 6
+      },
+      {
+        "time": 180,
+        "fan": 4
+      },
+      {
+        "time": 420,
+        "heat": 6
+      },
+      {
+        "time": 540,
+        "heat": 8
+      }
+    ],
+    "ProfileCoolingDurationSec": 0,
+    "ProfileCoolingSec": 600
+  },
+  "레딧_수동_03": {
+    "description": "수동 · 6:30 화력 5–6 (기본 6) · 7:00 냉각",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 6,
+        "fan": 8
+      },
+      {
+        "time": 210,
+        "heat": 8,
+        "fan": 7
+      },
+      {
+        "time": 330,
+        "heat": 7,
+        "fan": 6
+      },
+      {
+        "time": 390,
+        "heat": 6
+      }
+    ],
+    "ProfileCoolingDurationSec": 360,
+    "ProfileCoolingSec": 420,
+    "CoolingFan": 8
+  },
+  "reddit-light": {
+    "description": "50g · 예상 배출 6:30–7:00 · FC 전후 RoR 상승 시 풍량 3",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 5,
+        "fan": 8
+      },
+      {
+        "time": 45,
+        "fan": 7
+      },
+      {
+        "time": 60,
+        "heat": 6
+      },
+      {
+        "time": 90,
+        "fan": 6
+      },
+      {
+        "time": 120,
+        "heat": 7
+      },
+      {
+        "time": 135,
+        "fan": 5
+      },
+      {
+        "time": 180,
+        "heat": 8,
+        "fan": 4
+      },
+      {
+        "time": 225,
+        "fan": 3
+      },
+      {
+        "time": 270,
+        "fan": 2
+      }
+    ],
+    "ProfileCoolingDurationSec": 0
+  },
+  "reddit-medium": {
+    "description": "50g · 예상 배출 7:15–7:45 · FC 전후 RoR 상승 시 풍량 3",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 5,
+        "fan": 8
+      },
+      {
+        "time": 45,
+        "fan": 7
+      },
+      {
+        "time": 60,
+        "heat": 6
+      },
+      {
+        "time": 90,
+        "fan": 6
+      },
+      {
+        "time": 120,
+        "heat": 7
+      },
+      {
+        "time": 135,
+        "fan": 5
+      },
+      {
+        "time": 180,
+        "heat": 8,
+        "fan": 4
+      },
+      {
+        "time": 225,
+        "fan": 3
+      },
+      {
+        "time": 270,
+        "fan": 2
+      }
+    ],
+    "ProfileCoolingDurationSec": 0
+  },
+  "reddit-medium-dark": {
+    "description": "50g · 예상 배출 8:00–8:30 · FC 전후 RoR 상승 시 풍량 3 · 약 7:30에 RoR < 3.3°C/min이면 풍량 1",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 5,
+        "fan": 8
+      },
+      {
+        "time": 45,
+        "fan": 7
+      },
+      {
+        "time": 60,
+        "heat": 6
+      },
+      {
+        "time": 90,
+        "fan": 6
+      },
+      {
+        "time": 120,
+        "heat": 7
+      },
+      {
+        "time": 135,
+        "fan": 5
+      },
+      {
+        "time": 180,
+        "heat": 8,
+        "fan": 4
+      },
+      {
+        "time": 225,
+        "fan": 3
+      },
+      {
+        "time": 270,
+        "fan": 2
+      }
+    ],
+    "ProfileCoolingDurationSec": 0
+  },
+  "reddit-dark": {
+    "description": "50g · 예상 배출 9:15–9:45 · FC 전후 RoR 상승 시 풍량 3 · 약 7:30에 RoR < 3.3°C/min이면 풍량 1 · 2차 크랙 후 15–30초 배출",
+    "steps": [
+      {
+        "time": 0,
+        "heat": 5,
+        "fan": 8
+      },
+      {
+        "time": 45,
+        "fan": 7
+      },
+      {
+        "time": 60,
+        "heat": 6
+      },
+      {
+        "time": 90,
+        "fan": 6
+      },
+      {
+        "time": 120,
+        "heat": 7
+      },
+      {
+        "time": 135,
+        "fan": 5
+      },
+      {
+        "time": 180,
+        "heat": 8,
+        "fan": 4
+      },
+      {
+        "time": 225,
+        "fan": 3
+      },
+      {
+        "time": 270,
+        "fan": 2
+      }
+    ],
+    "ProfileCoolingDurationSec": 0
+  }
+};
+
+const arrayField = key => new RegExp(`(["'])${key}\\1\\s*:\\s*\\[((?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\]"'])*)\\]`);
+const eventKeys = ['specialevents', 'specialeventstype', 'specialeventsvalue', 'specialeventsStrings'];
+
+function arrayMatch(content, key) {
+  const match = content.match(arrayField(key));
+  if (!match) throw new Error(`Artisan 로그에서 ${key} 항목을 찾을 수 없습니다.`);
+  return match;
+}
+
+function numbers(content, key) {
+  const tokens = arrayMatch(content, key)[2].split(',').map(token => token.trim()).filter(Boolean);
+  if (!tokens.length || tokens.some(token => !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token))) {
+    throw new Error(`${key}에 올바른 숫자가 필요합니다.`);
+  }
+  const values = tokens.map(Number);
+  if (!values.every(Number.isFinite)) throw new Error(`${key}에 유효하지 않은 숫자가 있습니다.`);
+  return values;
+}
+
+function convertLog(content, profile, { scale = 10, coolingSeconds = null, duration = null } = {}) {
+  if (!Number.isFinite(scale) || scale <= 0 || scale > 100) throw new Error('배율은 0보다 크고 100 이하여야 합니다.');
+  if ([coolingSeconds, duration].some(v => v !== null && (!Number.isFinite(v) || v < 0))) throw new Error('냉각 시간은 0 이상의 숫자여야 합니다.');
+  const time = numbers(content, 'timex');
+  const markers = numbers(content, 'timeindex');
+  const [charge, , firstCrack, , , , drop] = markers;
+  const validIndex = index => Number.isInteger(index) && index >= 0 && index < time.length;
+  if (markers.length < 7 || !validIndex(charge) || time.some((value, index) => index > 0 && value < time[index - 1])) {
+    throw new Error('투입 시점 또는 샘플 시간이 올바르지 않습니다.');
+  }
+  const elapsed = index => time[index] - time[charge];
+  const hasDrop = validIndex(drop) && drop > charge;
+  const lastSecond = elapsed(time.length - 1);
+  const plannedCooling = profile.CoolingAfterFirstCrackSec !== undefined && validIndex(firstCrack) && firstCrack > charge
+    ? elapsed(firstCrack) + profile.CoolingAfterFirstCrackSec
+    : profile.ProfileCoolingSec ?? (hasDrop ? elapsed(drop) : null);
+  const cooling = coolingSeconds ?? (plannedCooling !== null && hasDrop ? Math.min(plannedCooling, elapsed(drop)) : plannedCooling);
+  if (coolingSeconds !== null && coolingSeconds > lastSecond) throw new Error('직접 입력한 냉각 시각이 로그의 끝을 넘습니다.');
+
+  function indexAt(seconds) {
+    const target = time[charge] + seconds;
+    let low = charge, high = time.length - 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (time[mid] < target) low = mid + 1;
+      else high = mid;
+    }
+    return low > charge && target - time[low - 1] < time[low] - target ? low - 1 : low;
+  }
+
+  const events = [];
+  function add(seconds, type, level, note) {
+    if (seconds > lastSecond) return;
+    events.push({ index: indexAt(seconds), type, display: level === null ? null : level * scale, note });
+  }
+
+  let previousHeat, previousFan;
+  const end = cooling ?? Infinity;
+  for (const { time: seconds, heat, fan, note } of profile.steps) {
+    if (seconds >= end) break;
+    const heatChanged = heat !== undefined && heat !== previousHeat;
+    const fanChanged = fan !== undefined && fan !== previousFan;
+    if (heatChanged) {
+      add(seconds, 3, heat, note ? `${note} (화력 ${heat})` : `화력 ${heat}`);
+      previousHeat = heat;
+    }
+    if (fanChanged) {
+      add(seconds, 0, fan, note && !heatChanged ? `${note} (풍량 ${fan})` : `풍량 ${fan}`);
+      previousFan = fan;
+    }
+    if (!heatChanged && !fanChanged && note) add(seconds, 4, null, note);
+  }
+  if (cooling !== null && cooling <= lastSecond) {
+    add(cooling, 3, 0, '쿨링 전환 (냉각 모드)');
+    if (profile.CoolingFan !== undefined) add(cooling, 0, profile.CoolingFan, `냉각 풍량 ${profile.CoolingFan}`);
+    const coolDuration = duration ?? profile.ProfileCoolingDurationSec ?? 360;
+    if (coolDuration > 0) add(cooling + coolDuration, 4, null, '냉각 완료 후 배출');
+  }
+  if (!events.length) throw new Error('로그의 시간 범위에 넣을 이벤트가 없습니다.');
+  events.sort((a, b) => a.index - b.index);
+
+  const oldEvents = arrayMatch(content, eventKeys[0])[2].trim();
+  const encodeText = (text, quote) => quote === '"' ? JSON.stringify(text) : "'" + text.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replace(/[^\x00-\x7f]/g, ch => '\\\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) + "'";
+  const columns = [
+    events.map(event => event.index),
+    events.map(event => event.type),
+    events.map(event => event.display === null ? '0.0' : (event.display / 10 + 1).toFixed(4)),
+    events.map(event => event.note)
+  ];
+  let output = content;
+  eventKeys.forEach((key, i) => {
+    const match = arrayMatch(output, key);
+    const values = i === 3 ? columns[i].map(note => encodeText(note, match[1])) : columns[i];
+    output = output.slice(0, match.index) + `${match[1]}${key}${match[1]}: [${values.join(', ')}]` + output.slice(match.index + match[0].length);
+  });
+  return { output, replaced: Boolean(oldEvents), events: events.map(event => ({ ...event, seconds: elapsed(event.index) })) };
+}
+
+const get = id => document.getElementById(id);
+const form = get('editor'), select = get('profile'), status = get('status'), result = get('result');
+let downloadUrl;
+for (const name of Object.keys(profiles)) select.add(new Option(name,name));
+select.value = '오토_시티+';
+function describe() { get('description').textContent = profiles[select.value].description; }
+function clearResult() {
+  result.hidden = true;
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = undefined;
+  get('download').removeAttribute('href');
+}
+form.addEventListener('input', () => { clearResult(); status.textContent = ''; describe(); });
+describe();
+const optional = id => get(id).value === '' ? null : get(id).valueAsNumber;
+const timeLabel = seconds => {
+  const rounded = Math.round(seconds);
+  return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2,'0')}`;
+};
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  clearResult();
+  const file = get('file').files[0];
+  const name = select.value;
+  const options = {scale:get('scale').valueAsNumber,coolingSeconds:optional('cooling'),duration:optional('duration')};
+  const fields = [...form.querySelectorAll('input, select, button')];
+  fields.forEach(field => field.disabled = true);
+  status.className = '';
+  status.textContent = '로그를 읽고 있습니다.';
+  try {
+    if (!file || !file.name.toLowerCase().endsWith('.alog')) throw new Error('.alog 파일을 선택해 주세요.');
+    const converted = convertLog(await file.text(),profiles[name],options);
+    downloadUrl = URL.createObjectURL(new Blob([converted.output],{type:'application/octet-stream'}));
+    const link = get('download');
+    link.href = downloadUrl;
+    link.download = file.name.replace(/\.alog$/i,'') + '_' + name + '.alog';
+    const rows = converted.events.map(event => {
+      const tr = document.createElement('tr');
+      for (const item of [timeLabel(event.seconds),{0:'풍량',3:'화력',4:'메모'}[event.type],event.display ?? '—',event.note]) {
+        const cell = tr.insertCell();
+        cell.textContent = item;
+      }
+      return tr;
+    });
+    get('events').replaceChildren(...rows);
+    result.hidden = false;
+    status.textContent = `이벤트 ${rows.length}개를 기록했습니다.` + (converted.replaced ? ' 기존 사용자 이벤트를 교체했습니다.' : '');
+  } catch (error) {
+    status.className = 'error';
+    status.textContent = error.message;
+  } finally { fields.forEach(field => field.disabled = false); }
+});
+</script>
+</body></html>

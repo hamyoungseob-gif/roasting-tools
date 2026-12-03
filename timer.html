@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCR-305D 로스팅 타이머</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#111821;color:#edf3f9}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px}
+main{width:min(100%,580px)}
+header,.controls{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+strong{letter-spacing:.04em}
+button,select{font:inherit;color:inherit;border:1px solid #45596d;background:#223040;border-radius:9px;padding:10px 14px;min-height:44px}
+button:enabled,select:enabled{cursor:pointer}
+button:disabled,select:disabled{opacity:.55}
+button:focus-visible,select:focus-visible{outline:2px solid #83d5ff;outline-offset:3px}
+.readout{padding:12px;margin:14px 0;background:#17212c;border:1px solid #344252;border-radius:16px;text-align:center}
+.label{color:#c0cfdd;font-size:.95rem}
+output{display:block;font-family:ui-monospace,monospace;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
+#time{font-size:clamp(3.5rem,17vw,6.8rem);margin:8px 0 14px}
+.levels{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #344252}
+.levels>div{padding:12px}
+.levels>div+div{border-left:1px solid #344252}
+.levels output{font-size:clamp(2.75rem,12vw,4.8rem)}
+#heat{color:#ff97ad}#fan{color:#76d1ff}
+#start{background:#80d4ff;color:#102339;font-weight:700;border-color:transparent}
+.extra{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.extra button{flex:1}
+[hidden]{display:none!important}
+select{max-width:100%}
+.profile-row{flex-basis:100%}
+#record{width:100%;min-height:8em;margin-top:8px;font:inherit}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <strong>CCR-305D</strong>
+    <button id="sound">소리 확인</button>
+    <div class="profile-row">
+    <select id="profile" aria-label="프로파일">
+      <optgroup label="레딧 배전도">
+        <option>Light</option><option>Medium</option><option>Medium-dark</option><option>Dark</option>
+      </optgroup>
+      <optgroup label="수동">
+        <option>레딧_수동_01</option><option>레딧_수동_02</option><option>레딧_수동_03</option>
+        <option>레딧_수동_03 · 고밀도</option>
+        <option>커피볶는원시인</option><option>커피볶는원시인 · 에티오피아</option>
+        <option>커피볶는원시인 · 케냐·만델링·수프리모</option>
+      </optgroup>
+      <optgroup label="오토">
+        <option>오토_시티+</option><option>오토_시나몬</option><option>오토_시나몬 · 뉴잉글랜드</option>
+      </optgroup>
+    </select>
+    </div>
+  </header>
+  <section class="readout" aria-label="설정값">
+    <div class="label">경과 시간</div>
+    <output id="time" role="timer" aria-live="off">0:00</output>
+    <div class="levels">
+      <div><div class="label">화력</div><output id="heat" aria-label="화력">5</output></div>
+      <div><div class="label">풍량</div><output id="fan" aria-label="풍량">8</output></div>
+    </div>
+  </section>
+  <div class="controls">
+    <button id="start">시작</button>
+    <button id="event" disabled>이벤트</button>
+    <button id="stop" disabled>배출</button>
+  </div>
+  <div class="extra" id="options" hidden>
+    <button id="fan3" hidden>풍량 3</button>
+    <button id="fan1" hidden>풍량 1</button>
+  </div>
+  <section id="batch" hidden>
+    <textarea id="record" readonly aria-label="배치 이벤트 기록"></textarea>
+  </section>
+</main>
+<script>
+'use strict';
+const reddit = {
+  Light: {drop: [390, 420]},
+  Medium: {drop: [435, 465]},
+  'Medium-dark': {drop: [480, 510], lowFan: true},
+  Dark: {drop: [555, 585], lowFan: true}
+};
+const standard = {heat: 5, fan: 8};
+const changes = [
+  {at: 45, fan: 7}, {at: 60, heat: 6}, {at: 90, fan: 6},
+  {at: 120, heat: 7}, {at: 135, fan: 5}, {at: 180, heat: 8, fan: 4},
+  {at: 225, fan: 3}, {at: 270, fan: 2}
+];
+const auto = {heat: 6, fan: 8, events: [{at: 90, fan: 6}, {at: 180, fan: 4}]};
+const manual03 = {heat: 6, fan: 8, drop: [420], events: [
+  {at: 210, heat: 8, fan: 7}, {at: 330, heat: 7, fan: 6}, {at: 390, heat: '5–6'}
+], coolingFan: 8};
+const primitive = (heat, endMode = 'cooling') => ({
+  heat: 6, fan: 3, events: [{at: 480, heat, fan: 1}], drop: [660], endMode
+});
+const profiles = {
+  ...Object.fromEntries(Object.entries(reddit).map(([name, profile]) =>
+    [name, {...standard, ...profile, events: changes, adaptiveFan: true, endMode: 'window'}])),
+  '레딧_수동_01': {heat: 4, fan: 8, drop: [450], events: [
+    {at: 180, fan: 4}, {at: 300, heat: 6}, {at: 390, heat: 8}
+  ]},
+  '레딧_수동_02': {heat: 4, fan: 8, drop: [600], events: [
+    {at: 120, heat: 5, fan: 6}, {at: 180, fan: 4}, {at: 420, heat: 6}, {at: 540, heat: 8}
+  ]},
+  '레딧_수동_03': manual03,
+  '레딧_수동_03 · 고밀도': {...manual03, heat: 7},
+  '커피볶는원시인': primitive(8),
+  '커피볶는원시인 · 에티오피아': primitive(7),
+  '커피볶는원시인 · 케냐·만델링·수프리모': primitive(8, 'window'),
+  '오토_시티+': {...auto, crack: [40]},
+  '오토_시나몬': {...auto, crack: [20, 30]},
+  '오토_시나몬 · 뉴잉글랜드': {...auto, crack: [35, 45]}
+};
+function dropEvents(times, profile) {
+  return times.map((at, index) => ({
+    at, signal: index + 2,
+    ...(profile.endMode !== 'window' && times.length === 1
+      ? {heat: 0, fan: profile.coolingFan ?? '—'} : {})
+  }));
+}
+const ui = Object.fromEntries(
+  ['profile', 'time', 'heat', 'fan', 'start', 'stop', 'sound', 'options', 'fan3', 'fan1', 'event', 'batch', 'record']
+    .map(id => [id, document.getElementById(id)])
+);
+let audio;
+let run;
+let interval;
+const eventLabels = ['드라잉 끝', '1차 크랙 시작', '1차 크랙 종료', '2차 크랙 시작', '2차 크랙 종료'];
+const recordKey = 'ccr305d-last-batch';
+
+function showRecord(record) {
+  ui.record.value = record;
+  ui.batch.hidden = false;
+}
+try {
+  const saved = localStorage.getItem(recordKey);
+  if (saved) showRecord(saved);
+} catch (error) { console.warn(error); }
+const format = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+
+async function unlockSound() {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  audio ??= new Audio();
+  if (audio.state !== 'running') await audio.resume();
+}
+function beep(count = 1) {
+  if (audio?.state !== 'running') return;
+  const gap = 0.16;
+  const duration = (3 - gap * (count - 1)) / count;
+  const start = audio.currentTime + 0.03;
+  for (let i = 0; i < count; i++) {
+    const time = start + i * (duration + gap);
+    const end = time + duration;
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.frequency.value = 880;
+    volume.gain.setValueAtTime(0.17, time);
+    volume.gain.setValueAtTime(0.17, end - 0.08);
+    volume.gain.exponentialRampToValueAtTime(0.001, end);
+    tone.connect(volume).connect(audio.destination);
+    tone.start(time);
+    tone.stop(end);
+  }
+}
+function render(seconds, heat, fan, signal = 0) {
+  const changed = String(ui.heat.value) !== String(heat) || String(ui.fan.value) !== String(fan);
+  ui.time.value = format(seconds);
+  ui.heat.value = heat;
+  ui.fan.value = fan;
+  if (changed || signal) beep(Math.max(changed ? 1 : 0, signal));
+}
+function tick() {
+  if (!run) return;
+  const seconds = Math.floor((performance.now() - run.started) / 1000);
+  let signal = 0;
+  while (run.index < run.events.length && seconds >= run.events[run.index].at) {
+    const event = run.events[run.index++];
+    run.heat = event.heat ?? run.heat;
+    run.fan = event.fan ?? run.fan;
+    signal = Math.max(signal, event.signal ?? 0);
+  }
+  render(seconds, run.heat, run.fan, signal);
+  ui.fan3.hidden = !run.profile.adaptiveFan || seconds < 330 || run.fan !== 2;
+  ui.fan1.hidden = seconds < 450 || !run.profile.lowFan || run.fan === 1;
+  ui.options.hidden = ui.fan3.hidden && ui.fan1.hidden;
+}
+function start() {
+  if (run) return;
+  const profile = profiles[ui.profile.value];
+  if (!profile) return;
+  const events = [...profile.events, ...dropEvents(profile.drop ?? [], profile)];
+  run = {profile, events, index: 0, started: performance.now(), heat: profile.heat, fan: profile.fan, marks: []};
+  ui.profile.disabled = true;
+  ui.start.disabled = true;
+  ui.stop.disabled = false;
+  ui.event.disabled = false;
+  ui.event.textContent = '드라잉 끝';
+  tick();
+  interval = setInterval(tick, 100);
+  void unlockSound().catch(error => console.warn(error));
+}
+function stop() {
+  if (!run) return;
+  clearInterval(interval);
+  run = undefined;
+  ui.options.hidden = true;
+  ui.profile.disabled = false;
+  ui.start.disabled = false;
+  ui.stop.disabled = true;
+  ui.event.disabled = true;
+  ui.event.textContent = '이벤트';
+}
+function setFan(level) {
+  if (!run) return;
+  run.fan = level;
+  tick();
+}
+ui.start.addEventListener('click', start);
+ui.stop.addEventListener('click', dropBatch);
+ui.profile.addEventListener('change', () => {
+  if (!run) {
+    const {heat, fan} = profiles[ui.profile.value];
+    render(0, heat, fan);
+  }
+});
+ui.event.addEventListener('click', () => {
+  if (!run || run.marks.length >= eventLabels.length) return;
+  const elapsed = Math.floor((performance.now() - run.started) / 1000);
+  run.marks.push(elapsed);
+  if (run.marks.length === 2 && run.profile.crack) {
+    const pending = run.events.slice(run.index);
+    const times = run.profile.crack.map(offset => elapsed + offset);
+    run.events = [...pending, ...dropEvents(times, run.profile)]
+      .sort((left, right) => left.at - right.at);
+    run.index = 0;
+  }
+  tick();
+  ui.event.disabled = run.marks.length === eventLabels.length;
+  ui.event.textContent = eventLabels[run.marks.length] ?? '이벤트';
+});
+function dropBatch() {
+  if (!run) return;
+  const drop = Math.max(1, Math.floor((performance.now() - run.started) / 1000));
+  tick();
+  const record = [ui.profile.value, ...run.marks.map((time, index) =>
+    eventLabels[index] + ' ' + format(time)), '배출 ' + format(drop)].join('\n');
+  showRecord(record);
+  stop();
+  try { localStorage.setItem(recordKey, record); } catch (error) { console.warn(error); }
+}
+ui.fan3.addEventListener('click', () => setFan(3));
+ui.fan1.addEventListener('click', () => setFan(1));
+ui.sound.addEventListener('click', async () => {
+  try { await unlockSound(); beep(); } catch (error) { console.warn(error); }
+});
+document.addEventListener('visibilitychange', tick);
+</script>
+</body>
+</html>
