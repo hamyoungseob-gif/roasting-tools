@@ -19,6 +19,7 @@ button:focus-visible,select:focus-visible{outline:2px solid #83d5ff;outline-offs
 .label{color:#c0cfdd;font-size:.95rem}
 output{display:block;font-family:ui-monospace,monospace;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
 #time{font-size:clamp(3.5rem,17vw,6.8rem);margin:8px 0 14px}
+#development{font-size:clamp(1.6rem,7vw,2.8rem);margin:6px 0 14px}
 .levels{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #344252}
 .levels>div{padding:12px}
 .levels>div+div{border-left:1px solid #344252}
@@ -58,6 +59,8 @@ select{max-width:100%}
   <section class="readout" aria-label="설정값">
     <div class="label">경과 시간</div>
     <output id="time" role="timer" aria-live="off">0:00</output>
+    <div class="label" id="development-label">1차 크랙 후 경과 시간</div>
+    <output id="development" role="timer" aria-labelledby="development-label" aria-live="off">0:00</output>
     <div class="levels">
       <div><div class="label">화력</div><output id="heat" aria-label="화력">5</output></div>
       <div><div class="label">풍량</div><output id="fan" aria-label="풍량">8</output></div>
@@ -123,7 +126,7 @@ function dropEvents(times, profile) {
   }));
 }
 const ui = Object.fromEntries(
-  ['profile', 'time', 'heat', 'fan', 'start', 'stop', 'sound', 'options', 'fan3', 'fan1', 'event', 'batch', 'record']
+  ['profile', 'time', 'development', 'heat', 'fan', 'start', 'stop', 'sound', 'options', 'fan3', 'fan1', 'event', 'batch', 'record']
     .map(id => [id, document.getElementById(id)])
 );
 let audio;
@@ -176,7 +179,9 @@ function render(seconds, heat, fan, signal = 0) {
 }
 function tick() {
   if (!run) return;
-  const seconds = Math.floor((performance.now() - run.started) / 1000);
+  const now = performance.now();
+  const seconds = Math.floor((now - run.started) / 1000);
+  ui.development.value = format(run.crackStarted === undefined ? 0 : Math.floor((now - run.crackStarted) / 1000));
   let signal = 0;
   while (run.index < run.events.length && seconds >= run.events[run.index].at) {
     const event = run.events[run.index++];
@@ -230,8 +235,10 @@ ui.profile.addEventListener('change', () => {
 });
 ui.event.addEventListener('click', () => {
   if (!run || run.marks.length >= eventLabels.length) return;
-  const elapsed = Math.floor((performance.now() - run.started) / 1000);
+  const now = performance.now();
+  const elapsed = Math.floor((now - run.started) / 1000);
   run.marks.push(elapsed);
+  if (run.marks.length === 2) run.crackStarted = now;
   if (run.marks.length === 2 && run.profile.crack) {
     const pending = run.events.slice(run.index);
     const times = run.profile.crack.map(offset => elapsed + offset);
