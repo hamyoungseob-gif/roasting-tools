@@ -30,6 +30,8 @@ button:disabled{opacity:.5;cursor:wait}:focus-visible{outline:3px solid #f9c678;
 </div></details>
 <p>수정본에서는 기존 사용자 이벤트가 선택한 프로파일 이벤트로 바뀝니다.</p>
 <button id="convert" type="submit">수정본 만들기</button>
+<button id="clean-bt" type="submit" formnovalidate>BT 이상값 제거</button>
+<p>BT 이상값 제거는 원두 온도의 급격한 튐을 결측값으로 표시하고 별도 파일로 내려받습니다.</p>
 <p id="status" role="status" aria-live="polite"></p>
 </form>
 <section id="result" hidden><h2>수정본</h2><a id="download" class="download" download>수정한 .alog 다운로드</a>
@@ -454,6 +456,38 @@ function numbers(content, key) {
   return values;
 }
 
+function cleanBeanTemperature(content) {
+  const time = numbers(content, 'timex');
+  const temperature = numbers(content, 'temp2');
+  if (temperature.length !== time.length || time.some((value, i) => i > 0 && value <= time[i - 1])) {
+    throw new Error('BT와 기록 시각의 길이 또는 샘플 순서가 올바르지 않습니다.');
+  }
+  const fahrenheit = /["']mode["']\s*:\s*["']F["']/.test(content);
+  const spikeThreshold = fahrenheit ? 54 : 30;
+  let start = 0, end = 0, removed = 0;
+  const cleaned = temperature.map((value, index) => {
+    while (time[start] < time[index] - 10) start++;
+    while (end < time.length && time[end] <= time[index] + 10) end++;
+    if (value === -1) return value;
+    const neighbors = temperature.slice(start, end)
+      .filter((sample, offset) => start + offset !== index && sample !== -1)
+      .sort((a, b) => a - b);
+    if (neighbors.length < 5) return value;
+    const middle = Math.floor(neighbors.length / 2);
+    const median = (neighbors[middle] + neighbors[Math.floor((neighbors.length - 1) / 2)]) / 2;
+    if (Math.abs(value - median) < spikeThreshold) return value;
+    removed++;
+    return -1;
+  });
+  if (!removed) return {output: content, removed};
+
+  const match = arrayMatch(content, 'temp2');
+  const output = content.slice(0, match.index)
+    + `${match[1]}temp2${match[1]}: [${cleaned.join(', ')}]`
+    + content.slice(match.index + match[0].length);
+  return {output: output.replace(/,\s*["']hash["']\s*:\s*["'][a-f\d]+["'](?=\s*,|\s*\})/i, ''), removed};
+}
+
 function convertLog(content, profile, { scale = 10, coolingSeconds = null, duration = null } = {}) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 100) throw new Error('배율은 0보다 크고 100 이하여야 합니다.');
   if ([coolingSeconds, duration].some(v => v !== null && (!Number.isFinite(v) || v < 0))) throw new Error('냉각 시간은 0 이상의 숫자여야 합니다.');
@@ -614,6 +648,7 @@ const timeLabel = seconds => {
 form.addEventListener('submit', async e => {
   e.preventDefault();
   clearResult();
+  const cleanOnly = e.submitter === get('clean-bt');
   const file = get('file').files[0];
   const name = select.value;
   const options = {scale:get('scale').valueAsNumber,coolingSeconds:optional('cooling'),duration:optional('duration')};
@@ -623,8 +658,20 @@ form.addEventListener('submit', async e => {
   status.textContent = '로그를 읽고 있습니다.';
   try {
     if (!file || !file.name.toLowerCase().endsWith('.alog')) throw new Error('.alog 파일을 선택해 주세요.');
-    openConnection();
+    if (!cleanOnly) openConnection();
     const raw = await file.text();
+    if (cleanOnly) {
+      const {output, removed} = cleanBeanTemperature(raw);
+      status.textContent = removed ? `BT 이상값 ${removed}개를 제거했습니다.` : '제거할 BT 이상값을 찾지 못했습니다.';
+      if (!removed) return;
+      downloadUrl = URL.createObjectURL(new Blob([output],{type:'application/octet-stream'}));
+      const link = get('download');
+      link.href = downloadUrl;
+      link.download = file.name.replace(/\.alog$/i,'') + '_cleaned.alog';
+      get('events').closest('table').hidden = true;
+      result.hidden = false;
+      return;
+    }
     const converted = convertLog(raw,profiles[name],options);
     downloadUrl = URL.createObjectURL(new Blob([converted.output],{type:'application/octet-stream'}));
     const link = get('download');
@@ -639,6 +686,7 @@ form.addEventListener('submit', async e => {
       return tr;
     });
     get('events').replaceChildren(...rows);
+    get('events').closest('table').hidden = false;
     result.hidden = false;
     draft = {raw,profile:name};
     if (!syncWindow || syncWindow.closed || !ready) notionRetry.hidden = false;
