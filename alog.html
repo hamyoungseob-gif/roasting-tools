@@ -569,7 +569,7 @@ function convertLog(content, profile, { scale = 10, coolingSeconds = null, durat
 const get = id => document.getElementById(id);
 const form = get('editor'), select = get('profile'), status = get('status'), result = get('result');
 let downloadUrl;
-const notionOrigin = 'https://ccr305d-roast-timer.chicgiant24.chatgpt.site';
+const notionOrigin = 'https://notion-sync-api.yseobee.workers.dev';
 const notionStatus = get('notion-status'), notionRecord = get('notion-record'), notionRetry = get('notion-retry');
 let syncWindow, draft, ready, sent, closeWatcher;
 function finishSync(message, retry = false) {
@@ -607,7 +607,7 @@ window.addEventListener('message', event => {
     ready = true;
     sendRecord();
   } else if (data.type==='signin') {
-    notionStatus.textContent = '연결 창에서 ChatGPT에 로그인해 주세요.';
+    notionStatus.textContent = '연결 창에서 동기화 비밀번호를 입력해 주세요.';
     notionRetry.hidden = !draft;
   } else if (data.type==='saved' && sent && typeof data.url==='string') {
     const url = new URL(data.url);
