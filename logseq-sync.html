@@ -1,23 +1,24 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Logseq → Notion</title>
 <style>html{color-scheme:light dark}body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px}main{border:1px solid #78808a66;border-radius:16px;padding:24px}label{display:block;margin:12px 0}button,input,select{font:inherit;padding:9px;border-radius:8px;border:1px solid #78808a}button{background:#174a83;color:white;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{opacity:.75}#graph{max-width:95%}</style>
-<main><h1>Logseq → Notion</h1><p>로컬 Markdown 파일을 수동으로 동기화합니다. 원본은 변경하지 않습니다.</p>
+<main><h1>Logseq → Notion</h1><p>Logseq DB(SQLite) 또는 기존 Markdown 파일을 수동으로 동기화합니다. 원본은 변경하지 않습니다.</p>
 <label>그래프 이름 <input id="graph" value="Logseq" maxlength="100"></label><small>같은 그래프는 항상 같은 이름을 사용하세요. 여러 그래프는 서로 다른 이름으로 구분합니다.</small>
-<p><button id="folder">폴더 선택</button> <button id="files">MD 파일 여러 개 선택</button></p><input id="dir" type="file" webkitdirectory multiple hidden><input id="individual" type="file" accept=".md,text/markdown" multiple hidden>
+<p><button id="sqlite">SQLite DB 파일 선택</button> <button id="folder">폴더 선택</button> <button id="files">MD 파일 여러 개 선택</button></p><input id="sqlite-file" type="file" accept=".sqlite,.sqlite3,.db" hidden><input id="dir" type="file" webkitdirectory multiple hidden><input id="individual" type="file" accept=".md,text/markdown" multiple hidden>
 <label>개별 파일 유형 <select id="kind"><option value="auto">자동 (날짜 파일은 Journal)</option><option value="pages">Page</option><option value="journals">Journal</option></select></label>
 <label><input type="checkbox" id="pages" checked> Pages 포함</label><label><input type="checkbox" id="journals" checked> Journals 포함</label>
-<label><input type="checkbox" id="full"> 전체 다시 검사</label>
+<label><input type="checkbox" id="empty"> SQLite의 본문 없는 페이지도 포함</label><label>SQLite 제목 검색 (선택)<input id="search" placeholder="제목 일부"></label><label><input type="checkbox" id="full"> 전체 다시 검사</label>
 <p><small>Notion 본문은 원본 Markdown의 복사본입니다. 원본 내용이 변경되면 기존 Notion 본문을 갱신하므로 별도 메모는 이 페이지에 직접 추가하지 마세요. 로컬 이미지/첨부파일은 업로드하지 않습니다.</small></p>
-<button id="sync" disabled>Notion 동기화 실행</button><p id="status" role="status">폴더 또는 MD 파일을 선택하세요.</p><pre id="log"></pre>
+<button id="sync" disabled>Notion 동기화 실행</button><p id="status" role="status">SQLite DB, 폴더 또는 MD 파일을 선택하세요.</p><pre id="log"></pre>
 </main>
 <script type="module">
+import {extractLogseq} from "./logseq-sqlite.mjs";
 const $=id=>document.getElementById(id),origin='https://notion-sync-api.yseobee.workers.dev',channel='logseq-notion-v1';
-let chosen=[],popup,ready=false,busy=false,seq=0;
+let chosen=[],dbPages=null,popup,ready=false,busy=false,seq=0;
 const pending=new Map(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
 const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('logseq-sync-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
 function access(mode,fn){return new Promise((resolve,reject)=>{const tx=db.transaction('files',mode),r=fn(tx.objectStore('files'));tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
 const get=k=>access('readonly',s=>s.get(k)),put=(k,v)=>access('readwrite',s=>s.put(v,k));
-const controls=['folder','files','graph','kind','pages','journals','full','sync'];
+const controls=['sqlite','folder','files','graph','kind','pages','journals','empty','search','full','sync'];
 function pathFor(f){
  const parts=(f.webkitRelativePath||f.name).split('/');
  let at=parts.findIndex(x=>['pages','journals'].includes(x.toLowerCase()));
@@ -26,19 +27,25 @@ function pathFor(f){
  const kind=$('kind').value==='auto'?(/^\d{4}[-_]\d{2}[-_]\d{2}\.md$/i.test(f.name)?'journals':'pages'):$('kind').value;
  return kind+'/'+f.name;
 }
-function selected(){return chosen.map(f=>({f,path:pathFor(f)})).filter(x=>x.path&&$(x.path.split('/')[0]).checked)}
-function refresh(){const n=selected().length;$('status').textContent=n+'개 Markdown 파일 선택됨';$('sync').disabled=busy||!n}
+function selected(){
+ if(dbPages){const search=$('search').value.trim().toLowerCase();return dbPages.filter(p=>($('empty').checked||p.blocks>0&&p.markdown.trim()&&p.markdown.trim()!=='-')&&$(p.type==='Journal'?'journals':'pages').checked&&(!search||p.title.toLowerCase().includes(search))).map(p=>({p,path:(p.type==='Journal'?'journals/'+p.date:'pages/'+p.uuid)+'.md'}))}
+ return chosen.map(f=>({f,path:pathFor(f)})).filter(x=>x.path&&$(x.path.split('/')[0]).checked)
+}
+function refresh(){const n=selected().length;$('status').textContent=n+(dbPages?'개 SQLite 페이지 선택됨 (전체 '+dbPages.length+'개)':'개 Markdown 파일 선택됨');$('sync').disabled=busy||!n}
+$('sqlite').onclick=()=>{$('sqlite-file').value='';$('sqlite-file').click()};
+$('sqlite-file').onchange=async e=>{const f=e.target.files[0];if(!f||busy)return;busy=true;controls.forEach(id=>$(id).disabled=true);$('status').textContent='SQLite를 브라우저에서 분석 중…';try{if(f.size>300*1024*1024)throw Error('최대 300MB SQLite 파일 지원');const r=extractLogseq(await f.arrayBuffer());dbPages=r.pages;chosen=[];if(!dbPages.length)throw Error('동기화할 페이지가 없습니다.');}catch(e){dbPages=null;chosen=[];$('log').textContent=e.message}finally{busy=false;controls.forEach(id=>$(id).disabled=false);refresh()}};
+$('search').oninput=refresh;
 $('folder').onclick=()=>{$('dir').value='';$('dir').click()};
 $('files').onclick=()=>{$('individual').value='';$('individual').click()};
-for(const id of ['dir','individual'])$(id).onchange=e=>{if(!busy&&e.target.files.length){chosen=Array.from(e.target.files).filter(f=>/\.md$/i.test(f.name));refresh()}};
-for(const id of ['kind','pages','journals'])$(id).onchange=refresh;
+for(const id of ['dir','individual'])$(id).onchange=e=>{if(!busy&&e.target.files.length){dbPages=null;chosen=Array.from(e.target.files).filter(f=>/\.md$/i.test(f.name));refresh()}};
+for(const id of ['kind','pages','journals','empty'])$(id).onchange=refresh;
 window.addEventListener('message',e=>{if(e.origin!==origin||e.source!==popup||e.data?.channel!==channel)return;const d=e.data;if(d.type==='ready'){ready=true;return}const p=pending.get(d.id);if(!p)return;clearTimeout(p.timer);pending.delete(d.id);d.type==='result'?p.resolve(d.result):p.reject(Error(d.message||'저장 실패'))});
 function send(row){return new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(Error('연결 응답 시간 초과'))},120000);pending.set(id,{resolve,reject,timer});popup.postMessage({channel,type:'save',id,row},origin)})}
 async function retry(row){for(let i=0;;i++){await sleep(i?2000*2**i:1300);try{return await send(row)}catch(e){if(!/HTTP 429/.test(e.message)||i>=3)throw e}}}
 $('sync').onclick=async()=>{
  if(busy)return;
  const graph=$('graph').value.trim();if(!graph||/[\\/]/.test(graph)||graph==='.'||graph==='..'){$('status').textContent='그래프 이름을 확인하세요. / 또는 역슬래시는 사용할 수 없습니다.';return}
- const files=selected().sort((a,b)=>b.f.lastModified-a.f.lastModified);
+ const files=selected().sort((a,b)=>(b.f?.lastModified??Date.parse(b.p.modified))-(a.f?.lastModified??Date.parse(a.p.modified)));
  if(new Set(files.map(x=>x.path)).size!==files.length){$('status').textContent='동일한 상대 경로가 있습니다. 그래프를 하나씩 선택하세요.';return}
  if(!popup||popup.closed||!ready){ready=false;popup=window.open(origin+'/logseq-connect','logseq-notion-connect','popup,width=500,height=420');if(!popup){$('status').textContent='팝업을 허용하세요.';return}}
  busy=true;controls.forEach(id=>$(id).disabled=true);$('log').textContent='';
@@ -47,16 +54,16 @@ $('sync').onclick=async()=>{
   $('status').textContent='연결 창에서 동기화 비밀번호를 입력하세요.';
   for(let i=0;!ready&&i<240&&!popup.closed;i++)await sleep(500);
   if(!ready)throw Error('연결 후 다시 실행하세요.');
-  for(const {f,path} of files){
+  for(const {f,p,path} of files){
    try{
     if(popup.closed)throw Error('연결 창이 닫혔습니다.');
-    if(f.size>1200000)throw Error('파일 크기 제한 초과');
-    const markdown=await f.text(),key=graph+'/'+path,digest=await hash(markdown);
-    if(!$('full').checked&&await get(key)===digest){skipped++;continue}
-    const r=await retry({path:key,markdown,modified:new Date(f.lastModified).toISOString()});
+    if(f&&f.size>1200000)throw Error('파일 크기 제한 초과');
+    const markdown=p?p.markdown:await f.text(),key=graph+'/'+path,cacheKey=p?graph+'/sqlite/'+p.uuid:key,digest=await hash(p?JSON.stringify([p.title,p.tags,p.created,markdown]):markdown);
+    if(!$('full').checked&&await get(cacheKey)===digest){skipped++;continue}
+    const r=await retry({path:key,markdown,modified:p?p.modified:new Date(f.lastModified).toISOString(),...(p?{uuid:p.uuid,title:p.title,tags:p.tags,created:p.created}:{})});
     if(r.status==='created')created++;else if(r.status==='updated')updated++;else if(r.status==='unchanged')skipped++;else throw Error('알 수 없는 응답');
-    await put(key,digest);
-   }catch(e){failed++;$('log').textContent+=path+': '+e.message+'\n'}
+    await put(cacheKey,digest);
+   }catch(e){failed++;$('log').textContent+=(p?p.title:path)+': '+e.message+'\n'}
    finally{done++;$('status').textContent='처리 중 '+done+' / '+files.length+' — 신규 '+created+' / 수정 '+updated+' / 제외 '+skipped+' / 실패 '+failed}
   }
   $('status').textContent='완료 — 신규 '+created+'건 / 수정 '+updated+'건 / 제외 '+skipped+'건 / 실패 '+failed+'건';
