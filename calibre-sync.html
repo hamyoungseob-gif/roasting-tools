@@ -29,12 +29,13 @@ function parseAnnotations(text,file){
 const $=id=>document.getElementById(id);
 let files=[], handle=null, busy=false;
 const origin='https://ccr305d-roast-timer.chicgiant24.chatgpt.site';
-let popup=null, ready=false, sequence=0;
+let popup=null, ready=false, sequence=0, connectionError='';
 const pending=new Map();
 window.addEventListener('message', e=>{
  if(e.origin!==origin||e.source!==popup||e.data?.channel!=='calibre-notion-v1')return;
  const d=e.data;
- if(d.type==='ready')ready=true;
+ if(d.type==='ready'){ready=true;connectionError='';}
+ if(d.type==='check-failed'){connectionError=d.message||'Notion 접근 실패';$('status').textContent=connectionError;}
  if(d.type==='signin')$('status').textContent='연결 창에서 로그인 후 동기화를 다시 실행하세요.';
  const p=pending.get(d.id);if(!p)return;
  clearTimeout(p.timer);pending.delete(d.id);
@@ -53,9 +54,9 @@ $('pick').onclick=async()=>{try{if(window.showDirectoryPicker){handle=await wind
 $('pick-files').onclick=()=>{if(!busy){$('individual').value='';$('individual').click()}};
 $('individual').onchange=async e=>{if(busy||!e.target.files.length)return;handle=null;files=Array.from(e.target.files);await refresh()};
 $('fallback').onchange=async e=>{handle=null;files=Array.from(e.target.files).filter(f=>f.webkitRelativePath.split('/').length===2);await refresh()};
-$('sync').onclick=async()=>{if(busy)return;if(!popup||popup.closed||!ready){ready=false;popup=window.open(origin+'/calibre-connect','calibre-notion-connect','popup,width=480,height=380');if(!popup){$('status').textContent='팝업 허용 후 다시 시도하세요.';return;}}
+$('sync').onclick=async()=>{if(busy)return;if(!popup||popup.closed||!ready){ready=false;connectionError='';popup=window.open(origin+'/calibre-connect','calibre-notion-connect','popup,width=480,height=380');if(!popup){$('status').textContent='팝업 허용 후 다시 시도하세요.';return;}}
 busy=true;$('pick').disabled=true;$('pick-files').disabled=true;$('sync').disabled=true;$('log').textContent='';let scanned=0,skipped=0,created=0,updated=0,unchanged=0,failed=0;
-try{for(let i=0;!ready&&i<60;i++)await new Promise(r=>setTimeout(r,500));if(!ready)throw Error('연결 창에서 로그인 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const sig=signature(f);const old=await get(k);if(!$('full').checked&&old===sig){skipped++;continue}scanned++;const records=parseAnnotations(await f.text(),f.name);for(const row of records){const result=await send(row);if(result.status==='created')created++;else if(result.status==='updated')updated++;else if(result.status==='unchanged')unchanged++;else throw Error('확인되지 않은 응답');}await put(k,sig)}catch(e){failed++;$('log').textContent+=f.name+': '+e.message+'\n'}$('status').textContent='처리 중: '+(scanned+skipped)+' / '+files.length;}
+try{for(let i=0;!ready&&!connectionError&&i<60;i++)await new Promise(r=>setTimeout(r,500));if(connectionError)throw Error(connectionError);if(!ready)throw Error('연결 창에서 로그인 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const sig=signature(f);const old=await get(k);if(!$('full').checked&&old===sig){skipped++;continue}scanned++;const records=parseAnnotations(await f.text(),f.name);for(const row of records){const result=await send(row);if(result.status==='created')created++;else if(result.status==='updated')updated++;else if(result.status==='unchanged')unchanged++;else throw Error('확인되지 않은 응답');}await put(k,sig)}catch(e){failed++;$('log').textContent+=f.name+': '+e.message+'\n'}$('status').textContent='처리 중: '+(scanned+skipped)+' / '+files.length;}
 $('status').textContent='완료 — 검사 '+scanned+'개 / 제외 '+skipped+'개 / 신규 '+created+'건 / 수정 '+updated+'건 / 동일 '+unchanged+'건 / 실패 '+failed+'개';
 }catch(e){$('status').textContent=e.message}finally{busy=false;$('pick').disabled=false;$('pick-files').disabled=false;$('sync').disabled=!files.length}}
 </script></html>
