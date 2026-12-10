@@ -3,13 +3,15 @@
 <main><h1>Calibre → Notion</h1><p>annots 폴더의 신규·변경 하이라이트만 수동 동기화합니다.</p>
 <p>첫 이용 시 연결 창에서 ChatGPT 소유자 계정으로 로그인하세요.</p>
 <button id="pick">폴더 선택</button> <button id="pick-files" type="button">JSON 파일 여러 개 선택</button><input type="file" id="individual" accept=".json,application/json" multiple hidden> <input type="file" id="fallback" webkitdirectory multiple hidden><p><small>AppData 폴더 접근이 차단되면 JSON 파일 여러 개 선택을 사용하세요. 파일 선택도 차단되면 일반 문서 폴더에 복사한 뒤 선택하세요.</small></p>
+<label>책 제목 자동 매칭: <input id="metadata" type="file" accept=".json,.txt,application/json"></label>
+<p><small>viewer-webengine.json을 선택하세요. 최근 읽은 책 제목을 브라우저에만 기억합니다. 확인되지 않은 책은 동기화 중 한 번만 제목을 직접 입력합니다.</small></p><p id="metadata-status"></p>
 <label><input id="full" type="checkbox"> 전체 다시 검사</label>
 <button id="sync" disabled>Notion 동기화 실행</button>
 <p id="status" role="status">폴더 또는 JSON 파일을 선택하세요.</p><ul id="summary"></ul><pre id="log"></pre>
 <small>원본 파일은 변경하지 않습니다. Notion 인증키는 브라우저에 저장하지 않습니다.</small></main>
 <script type="module">
 const signature=f=>[f.lastModified,f.size].join(':');
-function parseAnnotations(text,file){
+function parseAnnotations(text,file,meta){
  const rows=JSON.parse(text.replace(/^\uFEFF/,''));
  if(!Array.isArray(rows))throw Error('JSON 배열 형식이 아닙니다.');
  const seen=new Map();
@@ -18,9 +20,9 @@ function parseAnnotations(text,file){
   if(typeof a.uuid!=='string'||!a.uuid||typeof a.highlighted_text!=='string'||!Number.isFinite(Date.parse(a.timestamp)))throw Error('하이라이트 필수 데이터 누락');
   const toc=Array.isArray(a.toc_family_titles)?a.toc_family_titles.filter(x=>typeof x==='string'&&x.trim()):[];
   const spine=String(a.spine_name??'');
-  const label=toc[0]||spine.replace(/\.(x?html?)$/i,'')||file;
-  const parts=label.split(' — ');
-  const row={uuid:a.uuid,text:a.highlighted_text,book:parts[0],author:parts.slice(1).join(' — '),chapter:toc.slice(1).join(' / '),notes:String(a.notes??''),color:String(a.style?.which??''),kind:String(a.style?.kind??''),timestamp:new Date(a.timestamp).toISOString(),source:file,spine,start:String(a.start_cfi??''),end:String(a.end_cfi??''),index:Number.isFinite(a.spine_index)?a.spine_index:null};
+  const parts=String(meta?.title??'').split(' — ');
+  const chapter=toc[0]===meta?.title||toc[0]===parts[0]?toc.slice(1):toc;
+  const row={uuid:a.uuid,text:a.highlighted_text,book:parts[0],author:meta?.author||parts.slice(1).join(' — '),chapter:chapter.join(' / '),notes:String(a.notes??''),color:String(a.style?.which??''),kind:String(a.style?.kind??''),timestamp:new Date(a.timestamp).toISOString(),source:file,spine,start:String(a.start_cfi??''),end:String(a.end_cfi??''),index:Number.isFinite(a.spine_index)?a.spine_index:null};
   if(!seen.has(row.uuid)||row.timestamp>seen.get(row.uuid).timestamp)seen.set(row.uuid,row);
  }
  return [...seen.values()];
@@ -49,14 +51,43 @@ function send(row){return new Promise((resolve,reject)=>{
 const db = await new Promise((resolve,reject)=>{const r=indexedDB.open('calibre-sync-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
 function access(mode,fn){return new Promise((resolve,reject)=>{const tx=db.transaction('files',mode),r=fn(tx.objectStore('files'));tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
 const get=k=>access('readonly',s=>s.get(k));const put=(k,v)=>access('readwrite',s=>s.put(v,k));
+const titleKey=f=>'book-title|'+f;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function importMetadata(file){
+ const config=JSON.parse((await file.text()).replace(/^\uFEFF/,''));
+ const recent=config.session_data?.standalone_recently_opened;
+ if(!Array.isArray(recent))throw Error('viewer-webengine.json 형식이 아닙니다.');
+ let n=0;
+ for(const e of recent){
+  if(typeof e.pathtoebook!=='string'||typeof e.title!=='string'||!e.title.trim())continue;
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(e.pathtoebook));
+  const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')+'.json';
+  const author=Array.isArray(e.authors)?e.authors.filter(a=>a&&a!=='Unknown').join(', '):'';
+  await put(titleKey(hash),{title:e.title,author});n++;
+ }
+ $('metadata-status').textContent=n+'개 책 제목을 기억했습니다.';
+}
+$('metadata').onchange=async e=>{if(busy||!e.target.files.length)return;busy=true;$('sync').disabled=true;try{await importMetadata(e.target.files[0])}catch(err){$('metadata-status').textContent=err.message}finally{busy=false;$('sync').disabled=!files.length}};
+async function saveWithRetry(row){
+ for(let i=0;;i++){
+  await sleep(i?Math.min(16000,1000*2**i):900);
+  try{return await send(row)}catch(e){if(!/HTTP 429/.test(e.message)||i>=5)throw e;$('status').textContent='Notion 호출 제한 — 자동 재시도 중 ('+(i+1)+'/5)';}
+ }
+}
 async function refresh(){if(handle){files=[];for await(const e of handle.values())if(e.kind==='file'&&e.name.toLowerCase().endsWith('.json'))files.push(await e.getFile())}files=files.filter(f=>f.name.toLowerCase().endsWith('.json')).sort((a,b)=>b.lastModified-a.lastModified);$('status').textContent=files.length+'개 JSON 파일 선택됨';$('sync').disabled=!files.length}
 $('pick').onclick=async()=>{try{if(window.showDirectoryPicker){handle=await window.showDirectoryPicker({id:'calibre-annots',mode:'read'});await refresh()}else $('fallback').click()}catch(e){$('status').textContent='폴더를 열 수 없거나 선택이 취소되었습니다. JSON 파일 여러 개 선택을 이용하세요.'}};
 $('pick-files').onclick=()=>{if(!busy){$('individual').value='';$('individual').click()}};
 $('individual').onchange=async e=>{if(busy||!e.target.files.length)return;handle=null;files=Array.from(e.target.files);await refresh()};
 $('fallback').onchange=async e=>{handle=null;files=Array.from(e.target.files).filter(f=>f.webkitRelativePath.split('/').length===2);await refresh()};
 $('sync').onclick=async()=>{if(busy)return;if(!popup||popup.closed||!ready){ready=false;connectionError='';popup=window.open(origin+'/calibre-connect','calibre-notion-connect','popup,width=480,height=380');if(!popup){$('status').textContent='팝업 허용 후 다시 시도하세요.';return;}}
-busy=true;$('pick').disabled=true;$('pick-files').disabled=true;$('sync').disabled=true;$('log').textContent='';let scanned=0,skipped=0,created=0,updated=0,unchanged=0,failed=0;
-try{for(let i=0;!ready&&!connectionError&&i<60;i++)await new Promise(r=>setTimeout(r,500));if(connectionError)throw Error(connectionError);if(!ready)throw Error('연결 창에서 로그인 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const sig=signature(f);const old=await get(k);if(!$('full').checked&&old===sig){skipped++;continue}scanned++;const records=parseAnnotations(await f.text(),f.name);for(const row of records){const result=await send(row);if(result.status==='created')created++;else if(result.status==='updated')updated++;else if(result.status==='unchanged')unchanged++;else throw Error('확인되지 않은 응답');}await put(k,sig)}catch(e){failed++;$('log').textContent+=f.name+': '+e.message+'\n'}$('status').textContent='처리 중: '+(scanned+skipped)+' / '+files.length;}
+busy=true;$('pick').disabled=true;$('pick-files').disabled=true;$('metadata').disabled=true;$('sync').disabled=true;$('log').textContent='';let scanned=0,skipped=0,created=0,updated=0,unchanged=0,failed=0;
+try{for(let i=0;!ready&&!connectionError&&i<60;i++)await new Promise(r=>setTimeout(r,500));if(connectionError)throw Error(connectionError);if(!ready)throw Error('연결 창에서 로그인 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const old=await get(k);let meta=await get(titleKey(f.name));const base=signature(f);let sig=meta?base+'|title-v2|'+JSON.stringify(meta):base;
+if(!$('full').checked&&(old===sig&&meta||old===base+'|empty-v2')){skipped++;continue}
+const raw=await f.text();let records=parseAnnotations(raw,f.name,meta);
+if(!records.length){await put(k,base+'|empty-v2');if(!$('full').checked&&old===base){skipped++;continue}scanned++;continue}
+scanned++;
+if(!meta){const hint=records[0].chapter||records[0].spine;const title=window.prompt('책 제목을 입력하세요. 취소하면 이 책은 다음에 처리합니다.\n목차: '+hint+'\n하이라이트: '+records[0].text.slice(0,180));if(!title?.trim())throw Error('책 제목 미확인 — 다음에 처리');meta={title:title.trim(),author:''};await put(titleKey(f.name),meta);sig=base+'|title-v2|'+JSON.stringify(meta);records=parseAnnotations(raw,f.name,meta)}
+for(const row of records){const result=await saveWithRetry(row);if(result.status==='created')created++;else if(result.status==='updated')updated++;else if(result.status==='unchanged')unchanged++;else throw Error('확인되지 않은 응답');}await put(k,sig)}catch(e){failed++;$('log').textContent+=f.name+': '+e.message+'\n'}$('status').textContent='처리 중: '+(scanned+skipped)+' / '+files.length;}
 $('status').textContent='완료 — 검사 '+scanned+'개 / 제외 '+skipped+'개 / 신규 '+created+'건 / 수정 '+updated+'건 / 동일 '+unchanged+'건 / 실패 '+failed+'개';
-}catch(e){$('status').textContent=e.message}finally{busy=false;$('pick').disabled=false;$('pick-files').disabled=false;$('sync').disabled=!files.length}}
+}catch(e){$('status').textContent=e.message}finally{busy=false;$('pick').disabled=false;$('pick-files').disabled=false;$('metadata').disabled=false;$('sync').disabled=!files.length}}
 </script></html>
