@@ -55,7 +55,7 @@ async function notion(key,path,method,body,version="2025-09-03") {
   for(let i=0;;i++){
  const response=await fetch('https://api.notion.com/v1'+path,{method,headers:{Authorization:'Bearer '+key,'Notion-Version':version,'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(response.status===429&&i<3){const seconds=Number(response.headers.get('Retry-After'))||2;await new Promise(r=>setTimeout(r,Math.min(8,Math.max(1,seconds))*1000));continue;}
- if(!response.ok)throw Error('Notion HTTP '+response.status);
+ if(!response.ok){let detail='';if(path.endsWith('/markdown')){const e=await response.json().catch(()=>({}));detail=' · Markdown 본문: '+String(e.code??'')+' '+String(e.message??'').slice(0,700)}throw Error('Notion HTTP '+response.status+detail);}
  return response.json();
  }
 }
