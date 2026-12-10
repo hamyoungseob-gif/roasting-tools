@@ -5,7 +5,7 @@
 <p><button id="sqlite">SQLite DB 파일 선택</button> <button id="folder">폴더 선택</button> <button id="files">MD 파일 여러 개 선택</button></p><input id="sqlite-file" type="file" accept=".sqlite,.sqlite3,.db" hidden><input id="dir" type="file" webkitdirectory multiple hidden><input id="individual" type="file" accept=".md,text/markdown" multiple hidden>
 <label>개별 파일 유형 <select id="kind"><option value="auto">자동 (날짜 파일은 Journal)</option><option value="pages">Page</option><option value="journals">Journal</option></select></label>
 <label><input type="checkbox" id="pages" checked> Pages 포함</label><label><input type="checkbox" id="journals" checked> Journals 포함</label>
-<label><input type="checkbox" id="empty"> SQLite의 본문 없는 페이지도 포함</label><label>SQLite 제목 검색 (선택)<input id="search" placeholder="제목 일부"></label><label><input type="checkbox" id="full"> 전체 다시 검사</label>
+<label><input type="checkbox" id="empty"> SQLite의 본문 없는 페이지도 포함</label><label>SQLite 제목 검색 (선택)<input id="search" placeholder="제목 일부"></label><label><input type="checkbox" id="full"> 전체 다시 검사 (Notion에 이미 저장된 내용도 개별 확인)</label><small>기본 모드: Notion의 저장 해시를 일괄 조회하여 신규·변경 페이지만 전송합니다.</small>
 <p><small>Notion 본문은 원본 Markdown의 복사본입니다. 원본 내용이 변경되면 기존 Notion 본문을 갱신하므로 별도 메모는 이 페이지에 직접 추가하지 마세요. 로컬 이미지/첨부파일은 업로드하지 않습니다.</small></p>
 <button id="sync" disabled>Notion 동기화 실행</button><p id="status" role="status">SQLite DB, 폴더 또는 MD 파일을 선택하세요.</p><pre id="log"></pre>
 </main>
@@ -40,7 +40,7 @@ $('files').onclick=()=>{$('individual').value='';$('individual').click()};
 for(const id of ['dir','individual'])$(id).onchange=e=>{if(!busy&&e.target.files.length){dbPages=null;chosen=Array.from(e.target.files).filter(f=>/\.md$/i.test(f.name));refresh()}};
 for(const id of ['kind','pages','journals','empty'])$(id).onchange=refresh;
 window.addEventListener('message',e=>{if(e.origin!==origin||e.source!==popup||e.data?.channel!==channel)return;const d=e.data;if(d.type==='ready'){ready=true;return}const p=pending.get(d.id);if(!p)return;clearTimeout(p.timer);pending.delete(d.id);d.type==='result'?p.resolve(d.result):p.reject(Error(d.message||'저장 실패'))});
-function send(row){return new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(Error('연결 응답 시간 초과'))},120000);pending.set(id,{resolve,reject,timer});popup.postMessage({channel,type:'save',id,row},origin)})}
+function send(row,type='save'){return new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(Error('연결 응답 시간 초과'))},120000);pending.set(id,{resolve,reject,timer});popup.postMessage({channel,type,id,row},origin)})}
 async function retry(row){for(let i=0;;i++){await sleep(i?2000*2**i:1300);try{return await send(row)}catch(e){if(!/HTTP 429/.test(e.message)||i>=3)throw e}}}
 $('sync').onclick=async()=>{
  if(busy)return;
@@ -54,12 +54,22 @@ $('sync').onclick=async()=>{
   $('status').textContent='연결 창에서 동기화 비밀번호를 입력하세요.';
   for(let i=0;!ready&&i<240&&!popup.closed;i++)await sleep(500);
   if(!ready)throw Error('연결 후 다시 실행하세요.');
+  let remote=null;
+  if(dbPages&&!$('full').checked){
+   $('status').textContent='Notion 동기화 기록 일괄 조회 중…';
+   try{
+    const data=await send({graph},'index');
+    if(!Array.isArray(data.entries))throw Error('동기화 기록 형식 오류');
+    remote=new Map();
+    for(const [id,digest] of data.entries)remote.set(id,remote.has(id)?null:digest);
+   }catch(e){$('log').textContent+='일괄 조회 실패 — 기존 방식으로 재시도: '+e.message+'\n'}
+  }
   for(const {f,p,path} of files){
    try{
     if(popup.closed)throw Error('연결 창이 닫혔습니다.');
     if(f&&f.size>1200000)throw Error('파일 크기 제한 초과');
     const markdown=p?p.markdown:await f.text(),key=graph+'/'+path,cacheKey=p?graph+'/sqlite/'+p.uuid:key,digest=await hash(p?JSON.stringify([p.title,p.tags,p.created,markdown]):markdown);
-    if(!$('full').checked&&await get(cacheKey)===digest){skipped++;continue}
+    if(!$('full').checked&&(p&&remote?remote.get(p.uuid)===digest:await get(cacheKey)===digest)){skipped++;continue}
     const r=await retry({path:key,markdown,modified:p?p.modified:new Date(f.lastModified).toISOString(),...(p?{uuid:p.uuid,title:p.title,tags:p.tags,created:p.created}:{})});
     if(r.status==='created')created++;else if(r.status==='updated')updated++;else if(r.status==='unchanged')skipped++;else throw Error('알 수 없는 응답');
     await put(cacheKey,digest);
@@ -70,3 +80,4 @@ $('sync').onclick=async()=>{
  }catch(e){$('status').textContent=e.message}finally{busy=false;controls.forEach(id=>$(id).disabled=false);$('sync').disabled=!selected().length}
 };
 </script></html>
+
