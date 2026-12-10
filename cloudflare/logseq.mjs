@@ -30,13 +30,25 @@ export function parseFile(a){
  return {title:date||title.slice(0,1000),type:journal?'Journal':'Page',date,tags:[...tags].join(', ').slice(0,4000),markdown:normalizeMarkdown(a.markdown)};
 }
 export async function saveLogseq(key,source,a,notion){
- const row=parseFile(a),hash=await digest(a.markdown);
- const q=await notion(key,'/data_sources/'+source+'/query','POST',{filter:{property:'원본 파일 경로',rich_text:{equals:a.path}},page_size:2});
- if(q.has_more||q.results.length>1)throw Error('원본 경로 중복 — Notion에서 확인하세요.');
- let p=q.results[0];
- if(p&&get(p.properties,'파일 해시')===hash)return {status:'unchanged',url:p.url};
+ let row=parseFile(a),uuid=null;
+ if(a.uuid!==undefined){
+  if(typeof a.uuid!=='string'||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.uuid))||typeof a.title!=='string'||!a.title.trim())throw Error('Logseq 페이지 UUID/제목 오류');
+  uuid=a.uuid;const graph=a.path.split('/')[0];
+  if(!Array.isArray(a.tags)||!a.tags.every(t=>typeof t==='string'))throw Error('태그 형식 오류');
+  row={...row,title:a.title.slice(0,1000),tags:a.tags.join(', ').slice(0,4000),date:row.date|| (Number.isFinite(Date.parse(a.created))?new Date(a.created).toISOString():null)};
+ }
+ const hash=await digest(uuid?JSON.stringify([a.title,a.tags,a.created,a.markdown]):a.markdown);
+ const query=async filter=>{const q=await notion(key,'/data_sources/'+source+'/query','POST',{filter,page_size:2});if(q.has_more||q.results.length>1)throw Error('페이지 매칭 중복 — Notion에서 확인하세요.');return q.results[0]};
+ let p;
+ if(uuid){
+  const scope={property:'원본 파일 경로',rich_text:{starts_with:a.path.split('/')[0]+'/'}};
+  p=await query({and:[scope,{property:'Logseq UUID',rich_text:{equals:uuid}}]});
+  if(!p)p=await query({and:[scope,{property:'제목',title:{equals:row.title}},{property:'유형',select:{equals:row.type}},{property:'Logseq UUID',rich_text:{is_empty:true}}]});
+ }else p=await query({property:'원본 파일 경로',rich_text:{equals:a.path}});
+ if(p&&get(p.properties,'파일 해시')===hash&&(!uuid||get(p.properties,'Logseq UUID')===uuid))return {status:'unchanged',url:p.url};
  const created=!p;
- const props={'제목':{title:[{text:{content:row.title}}]},'유형':{select:{name:row.type}},'태그':rich(row.tags),'작성일':{date:row.date?{start:row.date}:null},'수정일':{date:{start:new Date(a.modified).toISOString()}},'원본 파일 경로':rich(a.path)};
+ const props={'제목':{title:[{text:{content:row.title}}]},'유형':{select:{name:row.type}},'태그':rich(row.tags),'작성일':{date:row.date?{start:row.date}:null},'수정일':{date:{start:new Date(a.modified).toISOString()}},'원본 파일 경로':rich(p?get(p.properties,'원본 파일 경로')||a.path:a.path)};
+ if(uuid)props['Logseq UUID']=rich(uuid);
  if(!p)p=await notion(key,'/pages','POST',{parent:{type:'data_source_id',data_source_id:source},properties:props});
  const result=await notion(key,'/pages/'+p.id+'/markdown','PATCH',{type:'replace_content',replace_content:{new_str:row.markdown.trim()?row.markdown:'<p />',allow_deleting_content:false},markdown_version:'v2'},'2026-12-01');
  if(result.object!=='page_markdown')throw Error('Markdown 응답 확인 실패');
