@@ -1,7 +1,7 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Calibre → Notion</title>
 <style>body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px;background:#f8fafc;color:#172033}main{background:white;border:1px solid #dce3ea;border-radius:16px;padding:24px}label{display:block;margin:14px 0}input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #b8c5d4;max-width:100%;box-sizing:border-box}input[type=url],input[type=password]{width:100%}button{cursor:pointer;background:#174a83;color:white}button:disabled{opacity:.45}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#526175}li{margin:8px 0}</style>
 <main><h1>Calibre → Notion</h1><p>annots 폴더의 신규·변경 하이라이트만 수동 동기화합니다.</p>
-<p>첫 이용 시 연결 창에서 ChatGPT 소유자 계정으로 로그인하세요.</p>
+<p>첫 이용 시 연결 창에서 동기화 비밀번호로 연결하세요.</p>
 <button id="pick">폴더 선택</button> <button id="pick-files" type="button">JSON 파일 여러 개 선택</button><input type="file" id="individual" accept=".json,application/json" multiple hidden> <input type="file" id="fallback" webkitdirectory multiple hidden><p><small>AppData 폴더 접근이 차단되면 JSON 파일 여러 개 선택을 사용하세요. 파일 선택도 차단되면 일반 문서 폴더에 복사한 뒤 선택하세요.</small></p>
 <label>책 제목 자동 매칭: <input id="metadata" type="file" accept=".json,.txt,application/json"></label>
 <p><small>viewer-webengine.json을 선택하세요. 최근 읽은 책 제목을 브라우저에만 기억합니다. 확인되지 않은 책은 동기화 중 한 번만 제목을 직접 입력합니다.</small></p><p id="metadata-status"></p>
@@ -30,7 +30,7 @@ function parseAnnotations(text,file,meta){
 
 const $=id=>document.getElementById(id);
 let files=[], handle=null, busy=false;
-const origin='https://ccr305d-roast-timer.chicgiant24.chatgpt.site';
+const origin='https://notion-sync-api.yseobee.workers.dev';
 let popup=null, ready=false, sequence=0, connectionError='';
 const pending=new Map();
 window.addEventListener('message', e=>{
@@ -38,13 +38,13 @@ window.addEventListener('message', e=>{
  const d=e.data;
  if(d.type==='ready'){ready=true;connectionError='';}
  if(d.type==='check-failed'){connectionError=d.message||'Notion 접근 실패';$('status').textContent=connectionError;}
- if(d.type==='signin')$('status').textContent='연결 창에서 로그인 후 동기화를 다시 실행하세요.';
+ if(d.type==='signin')$('status').textContent='연결 창에서 동기화 비밀번호를 입력한 후 동기화를 다시 실행하세요.';
  const p=pending.get(d.id);if(!p)return;
  clearTimeout(p.timer);pending.delete(d.id);
  if(d.type==='result')p.resolve(d.result);else p.reject(Error(d.message||'동기화 실패'));
 });
 function send(row){return new Promise((resolve,reject)=>{
- const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(Error('연결 응답 시간 초과'));},30000);
+ const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(Error('연결 응답 시간 초과'));},90000);
  pending.set(id,{resolve,reject,timer});popup.postMessage({channel:'calibre-notion-v1',type:'save',id,row},origin);
 })}
 
@@ -81,7 +81,7 @@ $('individual').onchange=async e=>{if(busy||!e.target.files.length)return;handle
 $('fallback').onchange=async e=>{handle=null;files=Array.from(e.target.files).filter(f=>f.webkitRelativePath.split('/').length===2);await refresh()};
 $('sync').onclick=async()=>{if(busy)return;if(!popup||popup.closed||!ready){ready=false;connectionError='';popup=window.open(origin+'/calibre-connect','calibre-notion-connect','popup,width=480,height=380');if(!popup){$('status').textContent='팝업 허용 후 다시 시도하세요.';return;}}
 busy=true;$('pick').disabled=true;$('pick-files').disabled=true;$('metadata').disabled=true;$('sync').disabled=true;$('log').textContent='';let scanned=0,skipped=0,created=0,updated=0,unchanged=0,failed=0;
-try{for(let i=0;!ready&&!connectionError&&i<60;i++)await new Promise(r=>setTimeout(r,500));if(connectionError)throw Error(connectionError);if(!ready)throw Error('연결 창에서 로그인 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const old=await get(k);let meta=await get(titleKey(f.name));const base=signature(f);let sig=meta?base+'|title-v2|'+JSON.stringify(meta):base;
+try{for(let i=0;!ready&&!connectionError&&i<240;i++)await new Promise(r=>setTimeout(r,500));if(connectionError)throw Error(connectionError);if(!ready)throw Error('연결 창에서 동기화 비밀번호를 입력한 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const old=await get(k);let meta=await get(titleKey(f.name));const base=signature(f);let sig=meta?base+'|title-v2|'+JSON.stringify(meta):base;
 if(!$('full').checked&&(old===sig&&meta||old===base+'|empty-v2')){skipped++;continue}
 const raw=await f.text();let records=parseAnnotations(raw,f.name,meta);
 if(!records.length){await put(k,base+'|empty-v2');if(!$('full').checked&&old===base){skipped++;continue}scanned++;continue}
