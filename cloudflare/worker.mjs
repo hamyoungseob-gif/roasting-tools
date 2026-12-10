@@ -95,7 +95,8 @@ export default {
  if(request.method!=='POST'||!['/api/calibre-check','/api/calibre-sync','/api/alog-batch','/api/roast-check','/api/logseq-check','/api/logseq-sync'].includes(url.pathname))return json({},404);
  if(request.headers.get('origin')!==url.origin||!await authorized(request,env))return json({error:'인증 실패'},403);
  if(url.pathname.startsWith('/api/logseq-')){
-  if(!env.NOTION_API_KEY||!env.LOGSEQ_SOURCE_ID)return json({error:'LOGSEQ_SOURCE_ID 설정 필요'},503);
+  if(!env.NOTION_API_KEY)return json({error:'NOTION_API_KEY 설정 필요'},503);
+  if(!env.LOGSEQ_SOURCE_ID)return json({error:'LOGSEQ_SOURCE_ID 설정 필요'},503);
   if(url.pathname==='/api/logseq-check'){
    const p=await probe(env.NOTION_API_KEY,'/data_sources/'+env.LOGSEQ_SOURCE_ID);
    return json({ok:p.status===200,status:p.status,reason:p.status===200?'접근 가능':'Logseq 기록 DB 연결 권한 확인 필요'});
