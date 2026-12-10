@@ -1,3 +1,4 @@
+import {saveLogseq} from './logseq.mjs';
 
 const inflight = new Map();
 const json = (data, status = 200) => Response.json(data, {status, headers:{'cache-control':'no-store'}});
@@ -50,9 +51,9 @@ function parseLog(raw, profile) {
   const batchLabel=Number.isSafeInteger(batch)&&batch>0 ? String(batch).padStart(2,'0') : null;
   return {date,time,batchLabel,props};
 }
-async function notion(key,path,method,body) {
+async function notion(key,path,method,body,version="2025-09-03") {
   for(let i=0;;i++){
- const response=await fetch('https://api.notion.com/v1'+path,{method,headers:{Authorization:'Bearer '+key,'Notion-Version':'2025-09-03','Content-Type':'application/json'},body:JSON.stringify(body)});
+ const response=await fetch('https://api.notion.com/v1'+path,{method,headers:{Authorization:'Bearer '+key,'Notion-Version':version,'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(response.status===429&&i<3){const seconds=Number(response.headers.get('Retry-After'))||2;await new Promise(r=>setTimeout(r,Math.min(8,Math.max(1,seconds))*1000));continue;}
  if(!response.ok)throw Error('Notion HTTP '+response.status);
  return response.json();
@@ -89,9 +90,24 @@ export default {
  async fetch(request,env){
  const url=new URL(request.url);
  if(['GET','HEAD'].includes(request.method)&&['/calibre-connect','/alog-connect'].includes(url.pathname))return pageResponse(bridge(url.pathname==='/calibre-connect'),request.method);
+ if(['GET','HEAD'].includes(request.method)&&url.pathname==='/logseq-connect')return pageResponse(logseqBridge(),request.method);
  if(url.pathname==='/'&&request.method==='GET')return new Response('Notion API ready',{headers:{'content-type':'text/plain'}});
- if(request.method!=='POST'||!['/api/calibre-check','/api/calibre-sync','/api/alog-batch','/api/roast-check'].includes(url.pathname))return json({},404);
+ if(request.method!=='POST'||!['/api/calibre-check','/api/calibre-sync','/api/alog-batch','/api/roast-check','/api/logseq-check','/api/logseq-sync'].includes(url.pathname))return json({},404);
  if(request.headers.get('origin')!==url.origin||!await authorized(request,env))return json({error:'인증 실패'},403);
+ if(url.pathname.startsWith('/api/logseq-')){
+  if(!env.NOTION_API_KEY||!env.LOGSEQ_SOURCE_ID)return json({error:'LOGSEQ_SOURCE_ID 설정 필요'},503);
+  if(url.pathname==='/api/logseq-check'){
+   const p=await probe(env.NOTION_API_KEY,'/data_sources/'+env.LOGSEQ_SOURCE_ID);
+   return json({ok:p.status===200,status:p.status,reason:p.status===200?'접근 가능':'Logseq 기록 DB 연결 권한 확인 필요'});
+  }
+  try{
+   if(Number(request.headers.get('content-length'))>1500000)return json({error:'요청 크기 초과'},413);
+   const raw=await request.text();if(raw.length>1500000)return json({error:'요청 크기 초과'},413);
+   const a=JSON.parse(raw);const id='logseq:'+a.path;
+   if(!inflight.has(id))inflight.set(id,saveLogseq(env.NOTION_API_KEY,env.LOGSEQ_SOURCE_ID,a,notion).finally(()=>inflight.delete(id)));
+   return json(await inflight.get(id));
+  }catch(e){return json({error:e.message},502)}
+ }
  if(!env.NOTION_API_KEY||!env.ROAST_SOURCE_ID||!env.CALIBRE_SOURCE_ID)return json({error:'서버 설정이 필요합니다.'},503);
  if(url.pathname==='/api/roast-check'){
  const p=await probe(env.NOTION_API_KEY,'/data_sources/'+env.ROAST_SOURCE_ID);
@@ -176,4 +192,8 @@ async function api(path,data){const r=await fetch(path,{method:'POST',headers:{'
 form.onsubmit=async e=>{e.preventDefault();password=pw.value;try{const d=await api(calibre?'/api/calibre-check':'/api/roast-check',{});if(!d.ok)throw Error(d.reason||'Notion 접근 실패');ready=true;pw.value='';form.hidden=true;status.textContent='연결 완료. 이 창을 열어 두세요.';send({type:'ready'})}catch(e){password='';status.textContent=e.message}};
 window.addEventListener('message',async e=>{const d=e.data;if(e.origin!==origin||e.source!==parentWindow||d?.channel!==channel||d.type!=='save'||!ready||busy)return;busy=true;try{const result=await api(calibre?'/api/calibre-sync':'/api/alog-batch',calibre?d.row:{raw:d.raw,profile:d.profile});if(calibre)send({type:'result',id:d.id,result});else send({type:'saved',url:result.url,updated:result.updated});status.textContent='Notion 저장 완료'}catch(e){send({type:'error',id:d.id,message:e.message});status.textContent=e.message}finally{busy=false}});
 </script></html>`;
+}
+
+function logseqBridge(){
+ return bridge(true).replace("'calibre-notion-v1'","'logseq-notion-v1'").replace('"calibre-notion-v1"','"logseq-notion-v1"').replaceAll('/api/calibre-check','/api/logseq-check').replaceAll('/api/calibre-sync','/api/logseq-sync');
 }
