@@ -92,7 +92,7 @@ export default {
  if(['GET','HEAD'].includes(request.method)&&['/calibre-connect','/alog-connect'].includes(url.pathname))return pageResponse(bridge(url.pathname==='/calibre-connect'),request.method);
  if(['GET','HEAD'].includes(request.method)&&url.pathname==='/logseq-connect')return pageResponse(logseqBridge(),request.method);
  if(url.pathname==='/'&&request.method==='GET')return new Response('Notion API ready',{headers:{'content-type':'text/plain'}});
- if(request.method!=='POST'||!['/api/calibre-check','/api/calibre-sync','/api/alog-batch','/api/roast-check','/api/logseq-check','/api/logseq-sync'].includes(url.pathname))return json({},404);
+ if(request.method!=='POST'||!['/api/calibre-check','/api/calibre-sync','/api/alog-batch','/api/roast-check','/api/logseq-check','/api/logseq-sync','/api/logseq-index'].includes(url.pathname))return json({},404);
  if(request.headers.get('origin')!==url.origin||!await authorized(request,env))return json({error:'인증 실패'},403);
  if(url.pathname.startsWith('/api/logseq-')){
   if(!env.NOTION_API_KEY)return json({error:'NOTION_API_KEY 설정 필요'},503);
@@ -100,6 +100,19 @@ export default {
   if(url.pathname==='/api/logseq-check'){
    const p=await probe(env.NOTION_API_KEY,'/data_sources/'+env.LOGSEQ_SOURCE_ID);
    return json({ok:p.status===200,status:p.status,reason:p.status===200?'접근 가능':'Logseq 기록 DB 연결 권한 확인 필요'});
+  }
+  if(url.pathname==='/api/logseq-index'){
+   try{
+    const {graph}=await request.json();
+    if(typeof graph!=='string'||!graph.trim()||graph.length>100||/[\\/]/.test(graph))return json({error:'그래프 이름 오류'},400);
+    const result=[];let cursor;
+    do{
+     const q=await notion(env.NOTION_API_KEY,'/data_sources/'+env.LOGSEQ_SOURCE_ID+'/query','POST',{filter:{and:[{property:'원본 파일 경로',rich_text:{starts_with:graph+'/'}},{property:'Logseq UUID',rich_text:{is_not_empty:true}}]},page_size:100,...(cursor?{start_cursor:cursor}:{})});
+     for(const p of q.results)result.push([value(p.properties,'Logseq UUID'),value(p.properties,'파일 해시')]);
+     cursor=q.has_more?q.next_cursor:null;
+    }while(cursor);
+    return json({entries:result});
+   }catch(e){return json({error:e.message},502)}
   }
   try{
    if(Number(request.headers.get('content-length'))>1500000)return json({error:'요청 크기 초과'},413);
@@ -196,5 +209,6 @@ window.addEventListener('message',async e=>{const d=e.data;if(e.origin!==origin|
 }
 
 function logseqBridge(){
- return bridge(true).replace("'calibre-notion-v1'","'logseq-notion-v1'").replace('"calibre-notion-v1"','"logseq-notion-v1"').replaceAll('/api/calibre-check','/api/logseq-check').replaceAll('/api/calibre-sync','/api/logseq-sync');
+ return bridge(true).replace("'calibre-notion-v1'","'logseq-notion-v1'").replace('"calibre-notion-v1"','"logseq-notion-v1"').replaceAll('/api/calibre-check','/api/logseq-check').replaceAll('/api/calibre-sync','/api/logseq-sync').replace("d.type!=='save'","!['save','index'].includes(d.type)").replace("calibre?'/api/logseq-sync':'/api/alog-batch'","d.type==='index'?'/api/logseq-index':'/api/logseq-sync'");
 }
+
