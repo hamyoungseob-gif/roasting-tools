@@ -1,0 +1,59 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Calibre → Notion</title>
+<style>body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px;background:#f8fafc;color:#172033}main{background:white;border:1px solid #dce3ea;border-radius:16px;padding:24px}label{display:block;margin:14px 0}input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #b8c5d4;max-width:100%;box-sizing:border-box}input[type=url],input[type=password]{width:100%}button{cursor:pointer;background:#174a83;color:white}button:disabled{opacity:.45}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#526175}li{margin:8px 0}</style>
+<main><h1>Calibre → Notion</h1><p>annots 폴더의 신규·변경 하이라이트만 수동 동기화합니다.</p>
+<p>첫 이용 시 연결 창에서 ChatGPT 소유자 계정으로 로그인하세요.</p>
+<button id="pick">폴더 선택</button> <input type="file" id="fallback" webkitdirectory multiple hidden>
+<label><input id="full" type="checkbox"> 전체 다시 검사</label>
+<button id="sync" disabled>Notion 동기화 실행</button>
+<p id="status" role="status">폴더를 선택하세요.</p><ul id="summary"></ul><pre id="log"></pre>
+<small>원본 파일은 변경하지 않습니다. Notion 인증키는 브라우저에 저장하지 않습니다.</small></main>
+<script type="module">
+const signature=f=>[f.lastModified,f.size].join(':');
+function parseAnnotations(text,file){
+ const rows=JSON.parse(text.replace(/^\uFEFF/,''));
+ if(!Array.isArray(rows))throw Error('JSON 배열 형식이 아닙니다.');
+ const seen=new Map();
+ for(const a of rows){
+  if(a?.type!=='highlight'||a.removed)continue;
+  if(typeof a.uuid!=='string'||!a.uuid||typeof a.highlighted_text!=='string'||!Number.isFinite(Date.parse(a.timestamp)))throw Error('하이라이트 필수 데이터 누락');
+  const toc=Array.isArray(a.toc_family_titles)?a.toc_family_titles.filter(x=>typeof x==='string'&&x.trim()):[];
+  const spine=String(a.spine_name??'');
+  const label=toc[0]||spine.replace(/\.(x?html?)$/i,'')||file;
+  const parts=label.split(' — ');
+  const row={uuid:a.uuid,text:a.highlighted_text,book:parts[0],author:parts.slice(1).join(' — '),chapter:toc.slice(1).join(' / '),notes:String(a.notes??''),color:String(a.style?.which??''),kind:String(a.style?.kind??''),timestamp:new Date(a.timestamp).toISOString(),source:file,spine,start:String(a.start_cfi??''),end:String(a.end_cfi??''),index:Number.isFinite(a.spine_index)?a.spine_index:null};
+  if(!seen.has(row.uuid)||row.timestamp>seen.get(row.uuid).timestamp)seen.set(row.uuid,row);
+ }
+ return [...seen.values()];
+}
+
+const $=id=>document.getElementById(id);
+let files=[], handle=null, busy=false;
+const origin='https://ccr305d-roast-timer.chicgiant24.chatgpt.site';
+let popup=null, ready=false, sequence=0;
+const pending=new Map();
+window.addEventListener('message', e=>{
+ if(e.origin!==origin||e.source!==popup||e.data?.channel!=='calibre-notion-v1')return;
+ const d=e.data;
+ if(d.type==='ready')ready=true;
+ if(d.type==='signin')$('status').textContent='연결 창에서 로그인 후 동기화를 다시 실행하세요.';
+ const p=pending.get(d.id);if(!p)return;
+ clearTimeout(p.timer);pending.delete(d.id);
+ if(d.type==='result')p.resolve(d.result);else p.reject(Error(d.message||'동기화 실패'));
+});
+function send(row){return new Promise((resolve,reject)=>{
+ const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(Error('연결 응답 시간 초과'));},30000);
+ pending.set(id,{resolve,reject,timer});popup.postMessage({channel:'calibre-notion-v1',type:'save',id,row},origin);
+})}
+
+const db = await new Promise((resolve,reject)=>{const r=indexedDB.open('calibre-sync-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+function access(mode,fn){return new Promise((resolve,reject)=>{const tx=db.transaction('files',mode),r=fn(tx.objectStore('files'));tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
+const get=k=>access('readonly',s=>s.get(k));const put=(k,v)=>access('readwrite',s=>s.put(v,k));
+async function refresh(){if(handle){files=[];for await(const e of handle.values())if(e.kind==='file'&&e.name.toLowerCase().endsWith('.json'))files.push(await e.getFile())}files=files.filter(f=>f.name.toLowerCase().endsWith('.json')).sort((a,b)=>b.lastModified-a.lastModified);$('status').textContent=files.length+'개 JSON 파일 선택됨';$('sync').disabled=!files.length}
+$('pick').onclick=async()=>{try{if(window.showDirectoryPicker){handle=await window.showDirectoryPicker({id:'calibre-annots',mode:'read'});await refresh()}else $('fallback').click()}catch(e){if(e.name!=='AbortError')$('status').textContent=e.message}};
+$('fallback').onchange=async e=>{handle=null;files=Array.from(e.target.files).filter(f=>f.webkitRelativePath.split('/').length===2);await refresh()};
+$('sync').onclick=async()=>{if(busy)return;if(!popup||popup.closed||!ready){ready=false;popup=window.open(origin+'/calibre-connect','calibre-notion-connect','popup,width=480,height=380');if(!popup){$('status').textContent='팝업 허용 후 다시 시도하세요.';return;}}
+busy=true;$('pick').disabled=true;$('sync').disabled=true;$('log').textContent='';let scanned=0,skipped=0,created=0,updated=0,unchanged=0,failed=0;
+try{for(let i=0;!ready&&i<60;i++)await new Promise(r=>setTimeout(r,500));if(!ready)throw Error('연결 창에서 로그인 후 다시 실행하세요.');await refresh();$('sync').disabled=true;for(const f of files){const k='notion-432aa125|'+f.name;try{const sig=signature(f);const old=await get(k);if(!$('full').checked&&old===sig){skipped++;continue}scanned++;const records=parseAnnotations(await f.text(),f.name);for(const row of records){const result=await send(row);if(result.status==='created')created++;else if(result.status==='updated')updated++;else if(result.status==='unchanged')unchanged++;else throw Error('확인되지 않은 응답');}await put(k,sig)}catch(e){failed++;$('log').textContent+=f.name+': '+e.message+'\n'}$('status').textContent='처리 중: '+(scanned+skipped)+' / '+files.length;}
+$('status').textContent='완료 — 검사 '+scanned+'개 / 제외 '+skipped+'개 / 신규 '+created+'건 / 수정 '+updated+'건 / 동일 '+unchanged+'건 / 실패 '+failed+'개';
+}catch(e){$('status').textContent=e.message}finally{busy=false;$('pick').disabled=false;$('sync').disabled=!files.length}}
+</script></html>
