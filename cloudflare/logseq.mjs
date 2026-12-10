@@ -8,7 +8,11 @@ export function normalizeMarkdown(raw){
   if(fenced)return line;
   return line.replace(/^\t+/g,m=>'    '.repeat(m.length))
     .replace(/^(\s*[-*]\s+)(TODO|DOING|NOW|LATER|WAITING|WAIT)\s+/,'$1[ ] ')
-    .replace(/^(\s*[-*]\s+)DONE\s+/,'$1[x] ');
+    .replace(/^(\s*[-*]\s+)DONE\s+/,'$1[x] ')
+    .replace(/!\[([^\]\n]*)\]\(([^)\n]+)\)/g,(all,alt,target)=>{
+      if(/^(?:https?:\/\/)/i.test(target.trim()))return all;
+      return '첨부파일: '+(alt?alt+' — ':'')+'`'+target.replace(/`/g,"'")+'`';
+    });
  }).join('\n');
 }
 export function parseFile(a){
@@ -34,7 +38,7 @@ export async function saveLogseq(key,source,a,notion){
  const created=!p;
  const props={'제목':{title:[{text:{content:row.title}}]},'유형':{select:{name:row.type}},'태그':rich(row.tags),'작성일':{date:row.date?{start:row.date}:null},'수정일':{date:{start:new Date(a.modified).toISOString()}},'원본 파일 경로':rich(a.path)};
  if(!p)p=await notion(key,'/pages','POST',{parent:{type:'data_source_id',data_source_id:source},properties:props});
- const result=await notion(key,'/pages/'+p.id+'/markdown','PATCH',{type:'replace_content',replace_content:{new_str:row.markdown,allow_deleting_content:false},markdown_version:'v2'},'2026-12-01');
+ const result=await notion(key,'/pages/'+p.id+'/markdown','PATCH',{type:'replace_content',replace_content:{new_str:row.markdown.trim()?row.markdown:'<p />',allow_deleting_content:false},markdown_version:'v2'},'2026-12-01');
  if(result.object!=='page_markdown')throw Error('Markdown 응답 확인 실패');
  if(result.warnings?.length||result.truncated||result.unknown_block_ids?.length)throw Error('Markdown 변환 경고 — Notion 본문 확인 필요');
  await notion(key,'/pages/'+p.id,'PATCH',{properties:{...props,'파일 해시':rich(hash),'동기화 일시':{date:{start:new Date().toISOString()}}}});
