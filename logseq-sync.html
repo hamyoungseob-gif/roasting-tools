@@ -1,8 +1,9 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Logseq → Notion</title>
 <style>html{color-scheme:light dark}body{font:16px system-ui;max-width:850px;margin:40px auto;padding:0 20px}main{border:1px solid #78808a66;border-radius:16px;padding:24px}label{display:block;margin:12px 0}button,input,select{font:inherit;padding:9px;border-radius:8px;border:1px solid #78808a}button{background:#174a83;color:white;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{opacity:.75}#graph{max-width:95%}</style>
-<main><h1>Logseq → Notion</h1><p>Logseq DB(SQLite) 또는 기존 Markdown 파일을 수동으로 동기화합니다. 원본은 변경하지 않습니다.</p>
+<main><h1>Logseq → Notion</h1><p>Logseq DB(SQLite) 또는 기존 Markdown 파일을 수동으로 동기화합니다. 원본은 변경하지 않습니다. 삭제된 페이지와 휴지통 항목은 자동 제외합니다.</p>
 <label>그래프 이름 <input id="graph" value="Logseq" maxlength="100"></label><small>같은 그래프는 항상 같은 이름을 사용하세요. 여러 그래프는 서로 다른 이름으로 구분합니다.</small>
 <p><button id="sqlite">SQLite DB 파일 선택</button> <button id="folder">폴더 선택</button> <button id="files">MD 파일 여러 개 선택</button></p><input id="sqlite-file" type="file" accept=".sqlite,.sqlite3,.db" hidden><input id="dir" type="file" webkitdirectory multiple hidden><input id="individual" type="file" accept=".md,text/markdown" multiple hidden>
+<small>최신 변경사항을 읽으려면 Logseq를 완전히 종료한 뒤 현재 SQLite 파일을 선택하세요.</small>
 <label>개별 파일 유형 <select id="kind"><option value="auto">자동 (날짜 파일은 Journal)</option><option value="pages">Page</option><option value="journals">Journal</option></select></label>
 <label><input type="checkbox" id="pages" checked> Pages 포함</label><label><input type="checkbox" id="journals" checked> Journals 포함</label>
 <label><input type="checkbox" id="empty"> SQLite의 본문 없는 페이지도 포함</label><label>SQLite 제목 검색 (선택)<input id="search" placeholder="제목 일부"></label><label><input type="checkbox" id="full"> 전체 다시 검사 (Notion에 이미 저장된 내용도 개별 확인)</label><small>기본 모드: Notion의 저장 해시를 일괄 조회하여 신규·변경 페이지만 전송합니다.</small>
@@ -10,9 +11,9 @@
 <button id="sync" disabled>Notion 동기화 실행</button><p id="status" role="status">SQLite DB, 폴더 또는 MD 파일을 선택하세요.</p><pre id="log"></pre>
 </main>
 <script type="module">
-import {extractLogseq} from "./logseq-sqlite.mjs";
+import {extractLogseq} from "./logseq-sqlite.mjs?v=20261211-delete";
 const $=id=>document.getElementById(id),origin='https://notion-sync-api.yseobee.workers.dev',channel='logseq-notion-v1';
-let chosen=[],dbPages=null,popup,ready=false,busy=false,seq=0;
+let chosen=[],dbPages=null,deletedPages=0,deletedBlocks=0,popup,ready=false,busy=false,seq=0;
 const pending=new Map(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
 const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('logseq-sync-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
@@ -31,9 +32,9 @@ function selected(){
  if(dbPages){const search=$('search').value.trim().toLowerCase();return dbPages.filter(p=>($('empty').checked||p.blocks>0&&p.markdown.trim()&&p.markdown.trim()!=='-')&&$(p.type==='Journal'?'journals':'pages').checked&&(!search||p.title.toLowerCase().includes(search))).map(p=>({p,path:(p.type==='Journal'?'journals/'+p.date:'pages/'+p.uuid)+'.md'}))}
  return chosen.map(f=>({f,path:pathFor(f)})).filter(x=>x.path&&$(x.path.split('/')[0]).checked)
 }
-function refresh(){const n=selected().length;$('status').textContent=n+(dbPages?'개 SQLite 페이지 선택됨 (전체 '+dbPages.length+'개)':'개 Markdown 파일 선택됨');$('sync').disabled=busy||!n}
+function refresh(){const n=selected().length;$('status').textContent=n+(dbPages?'개 SQLite 페이지 선택됨 (전체 '+dbPages.length+'개 / 삭제 페이지 '+deletedPages+'개 / 삭제 블록 '+deletedBlocks+'개 제외)':'개 Markdown 파일 선택됨');$('sync').disabled=busy||!n}
 $('sqlite').onclick=()=>{$('sqlite-file').value='';$('sqlite-file').click()};
-$('sqlite-file').onchange=async e=>{const f=e.target.files[0];if(!f||busy)return;busy=true;controls.forEach(id=>$(id).disabled=true);$('status').textContent='SQLite를 브라우저에서 분석 중…';try{if(f.size>300*1024*1024)throw Error('최대 300MB SQLite 파일 지원');const r=extractLogseq(await f.arrayBuffer());dbPages=r.pages;chosen=[];if(!dbPages.length)throw Error('동기화할 페이지가 없습니다.');}catch(e){dbPages=null;chosen=[];$('log').textContent=e.message}finally{busy=false;controls.forEach(id=>$(id).disabled=false);refresh()}};
+$('sqlite-file').onchange=async e=>{const f=e.target.files[0];if(!f||busy)return;busy=true;controls.forEach(id=>$(id).disabled=true);$('status').textContent='SQLite를 브라우저에서 분석 중…';try{if(f.size>300*1024*1024)throw Error('최대 300MB SQLite 파일 지원');const r=extractLogseq(await f.arrayBuffer());dbPages=r.pages;deletedPages=r.deletedPages;deletedBlocks=r.deletedBlocks;chosen=[];if(!dbPages.length)throw Error('동기화할 페이지가 없습니다.');}catch(e){dbPages=null;chosen=[];$('log').textContent=e.message}finally{busy=false;controls.forEach(id=>$(id).disabled=false);refresh()}};
 $('search').oninput=refresh;
 $('folder').onclick=()=>{$('dir').value='';$('dir').click()};
 $('files').onclick=()=>{$('individual').value='';$('individual').click()};
@@ -76,7 +77,7 @@ $('sync').onclick=async()=>{
    }catch(e){failed++;$('log').textContent+=(p?p.title:path)+': '+e.message+'\n'}
    finally{done++;$('status').textContent='처리 중 '+done+' / '+files.length+' — 신규 '+created+' / 수정 '+updated+' / 제외 '+skipped+' / 실패 '+failed}
   }
-  $('status').textContent='완료 — 신규 '+created+'건 / 수정 '+updated+'건 / 제외 '+skipped+'건 / 실패 '+failed+'건';
+  $('status').textContent='완료 — 신규 '+created+'건 / 수정 '+updated+'건 / 제외 '+skipped+'건 / 실패 '+failed+'건'+(dbPages?' / 삭제 페이지 '+deletedPages+'개 제외':'');
  }catch(e){$('status').textContent=e.message}finally{busy=false;controls.forEach(id=>$(id).disabled=false);$('sync').disabled=!selected().length}
 };
 </script></html>
