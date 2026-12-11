@@ -36,6 +36,22 @@ export function decodeTransit(raw){
  }
  return decode(JSON.parse(raw));
 }
+// Exclude Recycle roots and their descendants, even when a child has no deletion timestamp.
+export function collectDeletedEntities(ents){
+ const one=(id,k)=>ents.get(id)?.get('~:'+k)?.values().next().value;
+ const excluded=new Set(),dependents=new Map(),queue=[];
+ for(const [id,e] of ents){
+  const deleted=e.get('~:logseq.property/deleted-at');
+  const recycle=String(one(id,'block/uuid')??'').replace(/^~u/,'')==='00000004-7238-1304-3000-000000000000';
+  if((deleted&&[...deleted.values()].some(v=>v!=null&&v!==false))||recycle){excluded.add(id);queue.push(id)}
+  for(const key of ['block/parent','block/page']){
+   const parent=one(id,key);
+   if(Number.isInteger(parent)&&parent!==id){if(!dependents.has(parent))dependents.set(parent,[]);dependents.get(parent).push(id)}
+  }
+ }
+ for(let i=0;i<queue.length;i++)for(const child of dependents.get(queue[i])??[])if(!excluded.has(child)){excluded.add(child);queue.push(child)}
+ return excluded;
+}
 export function extractLogseq(buffer){
  const rows=readSqlite(buffer),meta=decodeTransit(rows.get(0)?.[0]),root=meta['~:eavt'];if(!Number.isInteger(root))throw Error('Logseq EAVT 인덱스를 찾지 못했습니다.');
  const ents=new Map(),seen=new Set();let count=0;
@@ -45,15 +61,16 @@ export function extractLogseq(buffer){
  if(count!==meta['~:eavt-metadata']?.['~:count'])throw Error('DataScript 인덱스 건수 불일치: '+count);
  if(rows.has(1)){const tx=decodeTransit(rows.get(1)[0]);for(const batch of tx)for(const d of batch)datom(d,true)}
  const many=(id,k)=>[...(ents.get(id)?.get('~:'+k)?.values()??[])],one=(id,k)=>many(id,k)[0],title=id=>String(one(id,'block/title')??''),uuid=id=>String(one(id,'block/uuid')??'').replace(/^~u/,'');
- const children=new Map(),byPage=new Map(),pages=[];
- for(const [id,e] of ents){if(one(id,'logseq.property/built-in?')||one(id,'db/ident'))continue;const p=one(id,'block/page'),parent=one(id,'block/parent');if(Number.isInteger(p)&&Number.isInteger(parent)){if(!children.has(parent))children.set(parent,[]);children.get(parent).push(id);if(!byPage.has(p))byPage.set(p,[]);byPage.get(p).push(id)}if(e.has('~:block/name')&&uuid(id)&&title(id))pages.push(id)}
+ const excluded=collectDeletedEntities(ents);
+ const children=new Map(),byPage=new Map(),pages=[];let deletedPages=0,deletedBlocks=0;
+ for(const [id,e] of ents){if(one(id,'logseq.property/built-in?')||one(id,'db/ident'))continue;if(excluded.has(id)){if(e.has('~:block/name')&&uuid(id)&&title(id))deletedPages++;else if(Number.isInteger(one(id,'block/page')))deletedBlocks++;continue}const p=one(id,'block/page'),parent=one(id,'block/parent');if(Number.isInteger(p)&&Number.isInteger(parent)){if(!children.has(parent))children.set(parent,[]);children.get(parent).push(id);if(!byPage.has(p))byPage.set(p,[]);byPage.get(p).push(id)}if(e.has('~:block/name')&&uuid(id)&&title(id))pages.push(id)}
  const cmp=(a,b)=>{const x=String(one(a,'block/order')??''),y=String(one(b,'block/order')??'');return x<y?-1:x>y?1:a-b};
  for(const c of children.values())c.sort(cmp);
  const refTitle=new Map([...ents.keys()].filter(id=>uuid(id)).map(id=>[uuid(id),title(id)]));
  const refs=s=>s.replace(/\[\[([0-9a-f]{8}-[0-9a-f-]{27})\]\]/gi,(all,u)=>refTitle.has(u)?'[['+refTitle.get(u)+']]':all);
  const iso=n=>Number.isFinite(n)&&Number.isFinite(new Date(n).getTime())?new Date(n).toISOString():null;
  const graphId=[...ents.keys()].find(id=>one(id,'db/ident')==='~:logseq.kv/local-graph-uuid'),graphUuid=String(one(graphId,'kv/value')??'').replace(/^~u/,'');
- return {rowCount:rows.size,datomCount:meta['~:eavt-metadata']['~:count'],graphUuid,pages:pages.map(id=>{
+ return {rowCount:rows.size,datomCount:meta['~:eavt-metadata']['~:count'],graphUuid,deletedPages,deletedBlocks,pages:pages.map(id=>{
    const visited=new Set(),lines=[];let updated=Number(one(id,'block/updated-at')??0);
    function node(b,depth){if(visited.has(b))return;visited.add(b);updated=Math.max(updated,Number(one(b,'block/updated-at')??0));let t=refs(title(b));const status=title(one(b,'logseq.property/status'));if(status)t=(status.toLowerCase()==='done'?'[x] ':'[ ] ')+t;const heading=Number(one(b,'logseq.property/heading'));if(heading>=1&&heading<=6)t='#'.repeat(heading)+' '+t;
     const pad='    '.repeat(Math.min(depth,40));const display=one(b,'logseq.property.node/display-type');
