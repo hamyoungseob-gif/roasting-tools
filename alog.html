@@ -488,6 +488,27 @@ function cleanBeanTemperature(content) {
   return {output: output.replace(/,\s*["']hash["']\s*:\s*["'][a-f\d]+["'](?=\s*,|\s*\})/i, ''), removed};
 }
 
+function inferDrop(readings, bt, charge, mode) {
+  const unit = mode === 'F' ? 9/5 : 1;
+  const limit = Math.min(readings.length, bt.length);
+  const valid = i => Number.isFinite(readings[i]) && Number.isFinite(bt[i]) && bt[i] !== -1;
+  for (let i = charge + 1; i + 1 < limit; i++) {
+    if (!valid(i) || !valid(i+1) || readings[i]-readings[charge] <= 420) continue;
+    const step = readings[i+1]-readings[i];
+    if (step <= 0 || step > 5 || bt[i]-bt[i+1] < 1.5*unit*step) continue;
+
+    // Verify the initial fall over a short window to reject transient sensor dips.
+    for (let j = i+1; j < limit; j++) {
+      const span = readings[j]-readings[i];
+      if (!valid(j) || readings[j] <= readings[j-1] || span > 8) break;
+      if (span < 5) continue;
+      if (bt[i]-bt[j] >= 8*unit) return i;
+      break;
+    }
+  }
+  return null;
+}
+
 function convertLog(content, profile, { scale = 10, coolingSeconds = null, duration = null } = {}) {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 100) throw new Error('배율은 0보다 크고 100 이하여야 합니다.');
   if ([coolingSeconds, duration].some(v => v !== null && (!Number.isFinite(v) || v < 0))) throw new Error('냉각 시간은 0 이상의 숫자여야 합니다.');
@@ -499,7 +520,21 @@ function convertLog(content, profile, { scale = 10, coolingSeconds = null, durat
     throw new Error('투입 시점 또는 샘플 시간이 올바르지 않습니다.');
   }
   const elapsed = index => time[index] - time[charge];
-  const hasDrop = validIndex(drop) && drop > charge;
+  const hasDrop = validIndex(drop) && drop > charge && elapsed(drop) > 0;
+  let notionRaw = content;
+  let estimatedDrop = null;
+  if (!hasDrop && arrayField('temp2').test(content)) {
+    const bt = arrayMatch(content, 'temp2')[2].split(',').map(v => v.trim() ? Number(v) : NaN);
+    const mode = /["']mode["']\s*:\s*["']F["']/.test(content) ? 'F' : 'C';
+    const index = inferDrop(time, bt, charge, mode);
+    if (index !== null) {
+      estimatedDrop = elapsed(index);
+      markers[6] = index;
+      // Only the copy sent to the Notion bridge needs the inferred DROP marker.
+      notionRaw = content.replace(arrayField('timeindex'), (field, quote, values) =>
+        field.replace(values, markers.join(', ')));
+    }
+  }
   const lastSecond = elapsed(time.length - 1);
   const plannedCooling = profile.CoolingAfterFirstCrackSec !== undefined && validIndex(firstCrack) && firstCrack > charge
     ? elapsed(firstCrack) + profile.CoolingAfterFirstCrackSec
@@ -563,7 +598,7 @@ function convertLog(content, profile, { scale = 10, coolingSeconds = null, durat
     const values = i === 3 ? columns[i].map(note => encodeText(note, match[1])) : columns[i];
     output = output.slice(0, match.index) + `${match[1]}${key}${match[1]}: [${values.join(', ')}]` + output.slice(match.index + match[0].length);
   });
-  return { output, replaced: Boolean(oldEvents), events: events.map(event => ({ ...event, seconds: elapsed(event.index) })) };
+  return { output, notionRaw, estimatedDrop, replaced: Boolean(oldEvents), events: events.map(event => ({ ...event, seconds: elapsed(event.index) })) };
 }
 
 const get = id => document.getElementById(id);
@@ -688,10 +723,13 @@ form.addEventListener('submit', async e => {
     get('events').replaceChildren(...rows);
     get('events').closest('table').hidden = false;
     result.hidden = false;
-    draft = {raw,profile:name};
+    draft = {raw:converted.notionRaw,profile:name};
     if (!syncWindow || syncWindow.closed || !ready) notionRetry.hidden = false;
     sendRecord();
     status.textContent = `이벤트 ${rows.length}개를 기록했습니다.` + (converted.replaced ? ' 기존 사용자 이벤트를 교체했습니다.' : '');
+    if (converted.estimatedDrop !== null) {
+      status.textContent += ` 노션 배출시간 자동 추정 · ${timeLabel(converted.estimatedDrop)}`;
+    }
   } catch (error) {
     syncWindow?.close();
     finishSync('');
