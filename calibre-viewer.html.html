@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calibre 북마크 검색기</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --surface: #1e1e1e;
+      --border: #2f2f2f;
+      --text: #e8e8e8;
+      --muted: #9e9e9e;
+      --accent: #4dabf7;
+      --highlight: #ffd43b;
+      --green: #51cf66;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "맑은 고딕", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(18, 18, 18, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      backdrop-filter: blur(6px);
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    .container { max-width: 960px; margin: 20px auto; padding: 0 16px 60px; }
+
+    /* 로그인 박스 */
+    #loginBox {
+      max-width: 380px;
+      margin: 80px auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+    }
+    #loginBox h2 { margin: 0 0 16px; font-size: 18px; }
+    input[type="email"], input[type="password"], input[type="search"], select {
+      width: 100%;
+      padding: 10px 12px;
+      background: #141414;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    button {
+      padding: 9px 14px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #2b2b2b;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary { background: #1971c2; border-color: #1971c2; font-weight: bold; }
+    button:hover { opacity: 0.9; }
+
+    /* 검색 및 필터 바 */
+    .controls {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .filter-row select { width: auto; margin-bottom: 0; padding: 6px 10px; }
+    .filter-row label { display: flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text); }
+    .stats { margin-left: auto; color: var(--accent); font-weight: bold; }
+
+    /* 결과 카드 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: bold;
+      text-transform: uppercase;
+    }
+    .badge.highlight { background: rgba(255, 212, 59, 0.18); color: var(--highlight); }
+    .badge.bookmark  { background: rgba(77, 171, 247, 0.18); color: var(--accent); }
+    .badge.last-read { background: rgba(158, 158, 158, 0.2); color: var(--muted); }
+
+    .chapter { font-size: 13px; color: var(--accent); margin-bottom: 6px; }
+    .quote {
+      border-left: 3px solid var(--highlight);
+      padding: 6px 12px;
+      background: rgba(255, 255, 255, 0.03);
+      margin: 8px 0;
+      white-space: pre-wrap;
+      font-size: 15px;
+    }
+    .note {
+      background: rgba(81, 207, 102, 0.08);
+      border-left: 3px solid var(--green);
+      padding: 6px 12px;
+      margin: 8px 0;
+      white-space: pre-wrap;
+      font-size: 14px;
+    }
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .card-actions button { padding: 4px 10px; font-size: 12px; }
+    pre.raw {
+      display: none;
+      margin-top: 10px;
+      padding: 10px;
+      background: #111;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 12px;
+      color: #bbb;
+    }
+    mark { background: #fab005; color: #000; padding: 0 2px; border-radius: 2px; }
+    .hidden { display: none !important; }
+    .msg { text-align: center; color: var(--muted); padding: 40px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📚 Calibre 북마크 검색기</h1>
+    <div id="userControls" class="hidden">
+      <span id="userEmail" style="font-size:13px; color:var(--muted); margin-right:10px;"></span>
+      <button id="refreshBtn">새로고침</button>
+      <button id="logoutBtn">로그아웃</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- 로그인 화면 -->
+    <div id="loginBox">
+      <h2>Firebase 로그인</h2>
+      <input id="emailInput" type="email" placeholder="이메일 주소" />
+      <input id="pwInput" type="password" placeholder="비밀번호" />
+      <button id="loginBtn" class="primary" style="width:100%;">로그인</button>
+      <p id="loginError" style="color:#ff6b6b; font-size:13px; margin-top:10px;"></p>
+    </div>
+
+    <!-- 메인 검색 화면 -->
+    <div id="appBox" class="hidden">
+      <div class="controls">
+        <input id="searchInput" type="search" placeholder="하이라이트 본문, 메모, 챕터명, 북마크 제목 검색..." />
+        <div class="filter-row">
+          <select id="typeFilter">
+            <option value="all">모든 유형</option>
+            <option value="highlight">하이라이트만</option>
+            <option value="bookmark">북마크만</option>
+            <option value="hasNote">메모 있는 항목만</option>
+          </select>
+          <select id="sortOrder">
+            <option value="newest">최신 기록순</option>
+            <option value="oldest">오래된 기록순</option>
+          </select>
+          <label>
+            <input type="checkbox" id="hideLastRead" checked />
+            단순 읽은 위치(last-read) 숨기기
+          </label>
+          <span id="statsText" class="stats">로딩 중...</span>
+        </div>
+      </div>
+
+      <div id="results"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    // [필수 수정] 본인 프로젝트의 웹 API 키를 입력하세요.
+    const firebaseConfig = {
+      apiKey: "AIzaSyC-m2dVo1zTGG3qzaWhv_0CGR-SrAdXBhU",
+      authDomain: "pclogsync.firebaseapp.com",
+      projectId: "pclogsync"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let allItems = [];
+
+    const loginBox = document.getElementById("loginBox");
+    const appBox = document.getElementById("appBox");
+    const userControls = document.getElementById("userControls");
+    const userEmail = document.getElementById("userEmail");
+    const loginError = document.getElementById("loginError");
+    const resultsEl = document.getElementById("results");
+    const statsText = document.getElementById("statsText");
+    const searchInput = document.getElementById("searchInput");
+    const typeFilter = document.getElementById("typeFilter");
+    const sortOrder = document.getElementById("sortOrder");
+    const hideLastRead = document.getElementById("hideLastRead");
+
+    // 로그인 처리
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      loginError.textContent = "";
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          document.getElementById("emailInput").value.trim(),
+          document.getElementById("pwInput").value
+        );
+      } catch (e) {
+        loginError.textContent = "로그인 실패: " + e.message;
+      }
+    });
+
+    document.getElementById("pwInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") document.getElementById("loginBtn").click();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      if (auth.currentUser) loadBookmarks(auth.currentUser.uid);
+    });
+
+    // 로그인 상태 감지
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loginBox.classList.add("hidden");
+        appBox.classList.remove("hidden");
+        userControls.classList.remove("hidden");
+        userEmail.textContent = user.email;
+        loadBookmarks(user.uid);
+      } else {
+        loginBox.classList.remove("hidden");
+        appBox.classList.add("hidden");
+        userControls.classList.add("hidden");
+        allItems = [];
+      }
+    });
+
+    // Firestore에서 전체 북마크 불러오기 및 항목 단위 펼치기
+    async function loadBookmarks(uid) {
+      resultsEl.innerHTML = `<div class="msg">Firestore에서 북마크를 불러오는 중...</div>`;
+      statsText.textContent = "로딩 중...";
+      allItems = [];
+
+      try {
+        const snap = await getDocs(collection(db, "users", uid, "calibre_bookmarks"));
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          let parsed;
+          try {
+            parsed = JSON.parse(d.rawJson);
+          } catch {
+            return;
+          }
+
+          const arr = Array.isArray(parsed) ? parsed : [parsed];
+          arr.forEach((entry) => {
+            if (!entry || typeof entry !== "object") return;
+            const chapter = Array.isArray(entry.toc_family_titles)
+              ? entry.toc_family_titles.join(" > ")
+              : (entry.spine_name || "");
+
+            allItems.push({
+              fileName: d.fileName || docSnap.id,
+              syncedAt: d.syncedAt || "",
+              type: entry.type || "unknown",
+              title: entry.title || "",
+              text: entry.highlighted_text || "",
+              notes: entry.notes || "",
+              chapter,
+              timestamp: entry.timestamp || d.lastModified || "",
+              raw: entry
+            });
+          });
+        });
+
+        render();
+      } catch (err) {
+        resultsEl.innerHTML = `<div class="msg" style="color:#ff6b6b;">불러오기 오류: ${err.message}</div>`;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function highlightKeyword(text, kw) {
+      const safe = escapeHtml(text);
+      if (!kw) return safe;
+      const escapedKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return safe.replace(new RegExp(`(${escapedKw})`, "gi"), "<mark>$1</mark>");
+    }
+
+    function render() {
+      const kw = searchInput.value.trim();
+      const kwLower = kw.toLowerCase();
+      const typeVal = typeFilter.value;
+      const hideLR = hideLastRead.checked;
+      const order = sortOrder.value;
+
+      let filtered = allItems.filter((item) => {
+        if (hideLR && item.type === "last-read") return false;
+        if (typeVal === "highlight" && item.type !== "highlight") return false;
+        if (typeVal === "bookmark" && item.type !== "bookmark") return false;
+        if (typeVal === "hasNote" && !item.notes) return false;
+
+        if (kwLower) {
+          const haystack = `${item.title} ${item.text} ${item.notes} ${item.chapter} ${item.fileName}`.toLowerCase();
+          if (!haystack.includes(kwLower)) return false;
+        }
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        const cmp = (a.timestamp || "").localeCompare(b.timestamp || "");
+        return order === "newest" ? -cmp : cmp;
+      });
+
+      statsText.textContent = `검색 결과: ${filtered.length}건 (전체 ${allItems.length}건)`;
+
+      if (filtered.length === 0) {
+        resultsEl.innerHTML = `<div class="msg">조건에 맞는 북마크가 없습니다.</div>`;
+        return;
+      }
+
+      // 성능을 위해 화면에는 최대 200건씩 우선 표시
+      const displayList = filtered.slice(0, 200);
+      resultsEl.innerHTML = "";
+
+      displayList.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const dateStr = item.timestamp ? item.timestamp.slice(0, 16).replace("T", " ") : "-";
+        const badgeClass = ["highlight", "bookmark", "last-read"].includes(item.type) ? item.type : "last-read";
+
+        card.innerHTML = `
+          <div class="card-header">
+            <span class="badge ${badgeClass}">${escapeHtml(item.type)}</span>
+            <span>🕒 ${escapeHtml(dateStr)}</span>
+            <span title="${escapeHtml(item.fileName)}">📄 ${escapeHtml(item.fileName.slice(0, 12))}...</span>
+          </div>
+          ${item.chapter ? `<div class="chapter">📑 ${highlightKeyword(item.chapter, kw)}</div>` : ""}
+          ${item.title ? `<div style="font-weight:bold; margin-bottom:6px;">🔖 ${highlightKeyword(item.title, kw)}</div>` : ""}
+          ${item.text ? `<div class="quote">${highlightKeyword(item.text, kw)}</div>` : ""}
+          ${item.notes ? `<div class="note">📝 ${highlightKeyword(item.notes, kw)}</div>` : ""}
+          <div class="card-actions">
+            <button class="copy-btn">내용 복사</button>
+            <button class="raw-btn">원본 JSON</button>
+          </div>
+          <pre class="raw">${escapeHtml(JSON.stringify(item.raw, null, 2))}</pre>
+        `;
+
+        card.querySelector(".copy-btn").addEventListener("click", (e) => {
+          const copyText = [item.chapter, item.title, item.text, item.notes].filter(Boolean).join("\n\n");
+          navigator.clipboard.writeText(copyText || JSON.stringify(item.raw));
+          e.target.textContent = "복사됨!";
+          setTimeout(() => (e.target.textContent = "내용 복사"), 1200);
+        });
+
+        card.querySelector(".raw-btn").addEventListener("click", () => {
+          const pre = card.querySelector(".raw");
+          pre.style.display = pre.style.display === "block" ? "none" : "block";
+        });
+
+        resultsEl.appendChild(card);
+      });
+    }
+
+    [searchInput, typeFilter, sortOrder, hideLastRead].forEach((el) => {
+      el.addEventListener("input", render);
+      el.addEventListener("change", render);
+    });
+  </script>
+</body>
+</html>
