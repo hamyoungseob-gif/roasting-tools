@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>오늘의 기록 (Logseq & Calibre)</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --surface: #1e1e1e;
+      --border: #2f2f2f;
+      --text: #e8e8e8;
+      --muted: #9e9e9e;
+      --accent: #4dabf7;
+      --journal: #51cf66;
+      --page: #cc5de8;
+      --calibre: #ffa94d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "맑은 고딕", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(18, 18, 18, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      backdrop-filter: blur(6px);
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    header a { color: var(--muted); text-decoration: none; font-size: 13px; margin-right: 12px; }
+    header a:hover { color: var(--text); }
+    .container { max-width: 960px; margin: 20px auto; padding: 0 16px 60px; }
+
+    /* 로그인 박스 */
+    #loginBox {
+      max-width: 380px;
+      margin: 80px auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+    }
+    #loginBox h2 { margin: 0 0 16px; font-size: 18px; }
+    input[type="email"], input[type="password"], input[type="date"] {
+      padding: 9px 12px;
+      background: #141414;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    #loginBox input { width: 100%; margin-bottom: 10px; }
+    input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); cursor: pointer; }
+
+    button {
+      padding: 8px 13px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #2b2b2b;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary { background: #1971c2; border-color: #1971c2; font-weight: bold; }
+    button:hover { opacity: 0.9; }
+
+    /* 상단 날짜 컨트롤 바 */
+    .controls {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .stats {
+      margin-left: auto;
+      font-size: 13px;
+      color: var(--accent);
+      font-weight: bold;
+    }
+
+    /* 섹션 구분 */
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      font-weight: bold;
+      margin: 26px 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-count {
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 12px;
+      background: #262626;
+      color: var(--muted);
+    }
+
+    /* 카드 공통 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 15px 16px;
+      margin-bottom: 12px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: bold;
+      color: var(--text);
+      margin-right: auto;
+    }
+    .meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: bold;
+    }
+    .badge.journal { background: rgba(81, 207, 102, 0.16); color: var(--journal); }
+    .badge.page    { background: rgba(204, 93, 232, 0.18); color: var(--page); }
+    .badge.calibre { background: rgba(255, 169, 77, 0.18); color: var(--calibre); }
+
+    .content-box {
+      padding: 12px 14px;
+      background: #151515;
+      border: 1px solid #262626;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 14px;
+      color: #dcdcdc;
+    }
+    .note-box {
+      margin-top: 8px;
+      padding: 8px 12px;
+      background: rgba(77, 171, 247, 0.08);
+      border-left: 3px solid var(--accent);
+      border-radius: 4px;
+      font-size: 13px;
+      color: #cfe8ff;
+      white-space: pre-wrap;
+    }
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .card-actions button { padding: 4px 10px; font-size: 12px; }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      font-size: 14px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📅 오늘의 기록</h1>
+    <div id="userControls" class="hidden">
+      <a href="./index.html">홈</a>
+      <a href="./logseq-viewer.html">Logseq</a>
+      <a href="./calibre-viewer.html">Calibre</a>
+      <span id="userEmail" style="font-size:13px; color:var(--muted); margin-right:10px;"></span>
+      <button id="refreshBtn">새로고침</button>
+      <button id="logoutBtn">로그아웃</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- 로그인 화면 -->
+    <div id="loginBox">
+      <h2>Firebase 로그인</h2>
+      <input id="emailInput" type="email" placeholder="이메일 주소" />
+      <input id="pwInput" type="password" placeholder="비밀번호" />
+      <button id="loginBtn" class="primary" style="width:100%;">로그인</button>
+      <p id="loginError" style="color:#ff6b6b; font-size:13px; margin-top:10px;"></p>
+    </div>
+
+    <!-- 메인 화면 -->
+    <div id="appBox" class="hidden">
+      <div class="controls">
+        <button id="prevDayBtn">◀ 이전 날</button>
+        <input id="datePicker" type="date" />
+        <button id="nextDayBtn">다음 날 ▶</button>
+        <button id="todayBtn" class="primary">오늘</button>
+        <span id="statsText" class="stats">로딩 중...</span>
+      </div>
+
+      <!-- Logseq 섹션 -->
+      <div class="section-title">
+        <span>🗂️ Logseq 노트</span>
+        <span id="logseqCount" class="section-count">0건</span>
+      </div>
+      <div id="logseqResults"></div>
+
+      <!-- Calibre 섹션 -->
+      <div class="section-title">
+        <span>📚 Calibre 북마크 · 하이라이트</span>
+        <span id="calibreCount" class="section-count">0건</span>
+      </div>
+      <div id="calibreResults"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    // [필수 수정] 본인 프로젝트의 웹 API 키를 입력하세요.
+    const firebaseConfig = {
+      apiKey: "AIzaSyC-m2dVo1zTGG3qzaWhv_0CGR-SrAdXBhU",
+      authDomain: "pclogsync.firebaseapp.com",
+      projectId: "pclogsync"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let allLogseq = [];
+    let allCalibre = [];
+
+    const loginBox = document.getElementById("loginBox");
+    const appBox = document.getElementById("appBox");
+    const userControls = document.getElementById("userControls");
+    const userEmail = document.getElementById("userEmail");
+    const loginError = document.getElementById("loginError");
+    const datePicker = document.getElementById("datePicker");
+    const statsText = document.getElementById("statsText");
+    const logseqCount = document.getElementById("logseqCount");
+    const calibreCount = document.getElementById("calibreCount");
+    const logseqResults = document.getElementById("logseqResults");
+    const calibreResults = document.getElementById("calibreResults");
+
+    // 로컬(KST) 기준 YYYY-MM-DD 변환
+    function toLocalDateStr(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function isoToLocalDateStr(isoStr) {
+      if (!isoStr) return "";
+      const dt = new Date(isoStr);
+      if (isNaN(dt.getTime())) return "";
+      return toLocalDateStr(dt);
+    }
+
+    function isoToLocalTimeStr(isoStr) {
+      if (!isoStr) return "";
+      const dt = new Date(isoStr);
+      if (isNaN(dt.getTime())) return "";
+      return dt.toTimeString().slice(0, 5);
+    }
+
+    function shiftDate(days) {
+      const cur = new Date(datePicker.value + "T00:00:00");
+      cur.setDate(cur.getDate() + days);
+      datePicker.value = toLocalDateStr(cur);
+      render();
+    }
+
+    datePicker.value = toLocalDateStr(new Date());
+
+    document.getElementById("prevDayBtn").addEventListener("click", () => shiftDate(-1));
+    document.getElementById("nextDayBtn").addEventListener("click", () => shiftDate(1));
+    document.getElementById("todayBtn").addEventListener("click", () => {
+      datePicker.value = toLocalDateStr(new Date());
+      render();
+    });
+    datePicker.addEventListener("change", render);
+
+    // 로그인 처리
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      loginError.textContent = "";
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          document.getElementById("emailInput").value.trim(),
+          document.getElementById("pwInput").value
+        );
+      } catch (e) {
+        loginError.textContent = "로그인 실패: " + e.message;
+      }
+    });
+
+    document.getElementById("pwInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") document.getElementById("loginBtn").click();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      if (auth.currentUser) loadAllData(auth.currentUser.uid);
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loginBox.classList.add("hidden");
+        appBox.classList.remove("hidden");
+        userControls.classList.remove("hidden");
+        userEmail.textContent = user.email;
+        loadAllData(user.uid);
+      } else {
+        loginBox.classList.remove("hidden");
+        appBox.classList.add("hidden");
+        userControls.classList.add("hidden");
+        allLogseq = [];
+        allCalibre = [];
+      }
+    });
+
+    // Calibre rawJson에서 개별 북마크/하이라이트 항목 추출
+    function extractCalibreItems(rawJsonStr, fileName, fallbackDate) {
+      const items = [];
+      let parsed;
+      try {
+        parsed = JSON.parse(rawJsonStr);
+      } catch {
+        return items;
+      }
+
+      const bookTitle = (parsed && parsed.title) ? parsed.title : fileName.replace(/\.json$/i, "");
+
+      function collect(node) {
+        if (!node) return;
+        if (Array.isArray(node)) {
+          node.forEach(collect);
+          return;
+        }
+        if (typeof node === "object") {
+          const isAnnot = ("highlighted_text" in node) || ("notes" in node) || (node.type === "bookmark") || (node.type === "highlight");
+          if (isAnnot && !node.removed) {
+            const ts = node.timestamp || fallbackDate || "";
+            const text = node.highlighted_text || node.title || "";
+            const note = node.notes || "";
+            if (text || note) {
+              items.push({
+                bookTitle,
+                type: node.type || "highlight",
+                text,
+                note,
+                timestamp: ts,
+                localDate: isoToLocalDateStr(ts),
+                localTime: isoToLocalTimeStr(ts)
+              });
+            }
+            return;
+          }
+          Object.values(node).forEach(collect);
+        }
+      }
+
+      collect(parsed);
+      return items;
+    }
+
+    async function loadAllData(uid) {
+      statsText.textContent = "데이터 불러오는 중...";
+      logseqResults.innerHTML = `<div class="empty">Logseq 데이터를 불러오는 중...</div>`;
+      calibreResults.innerHTML = `<div class="empty">Calibre 데이터를 불러오는 중...</div>`;
+
+      try {
+        const [logSnap, calSnap] = await Promise.all([
+          getDocs(collection(db, "users", uid, "logseq_pages")),
+          getDocs(collection(db, "users", uid, "calibre_bookmarks"))
+        ]);
+
+        allLogseq = [];
+        logSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          allLogseq.push({
+            id: docSnap.id,
+            title: d.title || docSnap.id,
+            isJournal: Boolean(d.isJournal),
+            blockCount: Number(d.blockCount || 0),
+            updatedAt: d.updatedAt || "",
+            localDate: isoToLocalDateStr(d.updatedAt || ""),
+            localTime: isoToLocalTimeStr(d.updatedAt || ""),
+            content: d.content || ""
+          });
+        });
+
+        allCalibre = [];
+        calSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const extracted = extractCalibreItems(d.rawJson || "", d.fileName || docSnap.id, d.lastModified || "");
+          allCalibre.push(...extracted);
+        });
+
+        render();
+      } catch (err) {
+        statsText.textContent = "오류 발생";
+        logseqResults.innerHTML = `<div class="empty" style="color:#ff6b6b;">불러오기 오류: ${err.message}</div>`;
+        calibreResults.innerHTML = "";
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function render() {
+      const targetDate = datePicker.value;
+
+      // 1) Logseq 필터: 제목이 선택 날짜와 같거나, 수정일이 선택 날짜인 페이지
+      const todayLogseq = allLogseq
+        .filter((p) => p.title === targetDate || p.localDate === targetDate)
+        .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+
+      // 2) Calibre 필터: 타임스탬프가 선택 날짜인 북마크/하이라이트
+      const todayCalibre = allCalibre
+        .filter((c) => c.localDate === targetDate)
+        .sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""));
+
+      logseqCount.textContent = `${todayLogseq.length}건`;
+      calibreCount.textContent = `${todayCalibre.length}건`;
+      statsText.textContent = `${targetDate} 기준 총 ${todayLogseq.length + todayCalibre.length}건`;
+
+      // Logseq 렌더링
+      if (todayLogseq.length === 0) {
+        logseqResults.innerHTML = `<div class="empty">${targetDate}에 작성 또는 수정된 Logseq 페이지가 없습니다.</div>`;
+      } else {
+        logseqResults.innerHTML = "";
+        todayLogseq.forEach((p) => {
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML = `
+            <div class="card-header">
+              <span class="badge ${p.isJournal ? "journal" : "page"}">${p.isJournal ? "JOURNAL" : "PAGE"}</span>
+              <span class="card-title">${escapeHtml(p.title)}</span>
+              <div class="meta">
+                <span>블록 ${p.blockCount}개</span>
+                ${p.localTime ? `<span>🕒 ${p.localTime}</span>` : ""}
+              </div>
+            </div>
+            <div class="content-box">${escapeHtml(p.content)}</div>
+            <div class="card-actions">
+              <button class="copy-btn">내용 복사</button>
+            </div>
+          `;
+          card.querySelector(".copy-btn").addEventListener("click", (e) => {
+            navigator.clipboard.writeText(`# ${p.title}\n\n${p.content}`);
+            e.target.textContent = "복사됨!";
+            setTimeout(() => (e.target.textContent = "내용 복사"), 1200);
+          });
+          logseqResults.appendChild(card);
+        });
+      }
+
+      // Calibre 렌더링
+      if (todayCalibre.length === 0) {
+        calibreResults.innerHTML = `<div class="empty">${targetDate}에 추가된 Calibre 북마크·하이라이트가 없습니다.</div>`;
+      } else {
+        calibreResults.innerHTML = "";
+        todayCalibre.forEach((c) => {
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML = `
+            <div class="card-header">
+              <span class="badge calibre">${escapeHtml(c.type.toUpperCase())}</span>
+              <span class="card-title">${escapeHtml(c.bookTitle)}</span>
+              <div class="meta">
+                ${c.localTime ? `<span>🕒 ${c.localTime}</span>` : ""}
+              </div>
+            </div>
+            ${c.text ? `<div class="content-box">${escapeHtml(c.text)}</div>` : ""}
+            ${c.note ? `<div class="note-box">📝 ${escapeHtml(c.note)}</div>` : ""}
+            <div class="card-actions">
+              <button class="copy-btn">내용 복사</button>
+            </div>
+          `;
+          card.querySelector(".copy-btn").addEventListener("click", (e) => {
+            const copyText = `[${c.bookTitle}]\n${c.text}${c.note ? `\n\n메모: ${c.note}` : ""}`;
+            navigator.clipboard.writeText(copyText);
+            e.target.textContent = "복사됨!";
+            setTimeout(() => (e.target.textContent = "내용 복사"), 1200);
+          });
+          calibreResults.appendChild(card);
+        });
+      }
+    }
+  </script>
+</body>
+</html>
