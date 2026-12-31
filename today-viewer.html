@@ -348,7 +348,7 @@
     });
 
     // Calibre rawJson에서 개별 북마크/하이라이트 항목 추출
-    function extractCalibreItems(rawJsonStr, fileName, fallbackDate) {
+function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = "", docBookAuthor = "") {
       const items = [];
       let parsed;
       try {
@@ -357,7 +357,9 @@
         return items;
       }
 
-      const bookTitle = (parsed && parsed.title) ? parsed.title : fileName.replace(/\.json$/i, "");
+      const meta = extractBookMeta(parsed, fileName);
+      const bookTitle = (docBookTitle || meta.title || "").trim();
+      const bookAuthor = (docBookAuthor || meta.author || "").trim();
 
       function collect(node) {
         if (!node) return;
@@ -421,7 +423,13 @@
         allCalibre = [];
         calSnap.forEach((docSnap) => {
           const d = docSnap.data();
-          const extracted = extractCalibreItems(d.rawJson || "", d.fileName || docSnap.id, d.lastModified || "");
+          const extracted = extractCalibreItems(
+            d.rawJson || "",
+            d.fileName || docSnap.id,
+            d.lastModified || "",
+            d.bookTitle || "",
+            d.bookAuthor || ""
+          );
           allCalibre.push(...extracted);
         });
 
