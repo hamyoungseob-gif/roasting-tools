@@ -127,11 +127,26 @@
       align-items: center;
       margin-bottom: 10px;
     }
+    .book-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 8px;
+      margin-right: auto;
+    }
     .card-title {
       font-size: 15px;
       font-weight: bold;
       color: var(--text);
       margin-right: auto;
+    }
+    .book-info .card-title {
+      margin-right: 0;
+    }
+    .card-author {
+      font-size: 13px;
+      font-weight: normal;
+      color: var(--muted);
     }
     .meta {
       font-size: 12px;
@@ -239,7 +254,14 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
-    import {  getAuth,  signInWithEmailAndPassword,  signOut,  onAuthStateChanged,  setPersistence,  browserSessionPersistence} from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged,
+      setPersistence,
+      browserSessionPersistence
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
     import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
     // [필수 수정] 본인 프로젝트의 웹 API 키를 입력하세요.
@@ -307,7 +329,7 @@
     });
     datePicker.addEventListener("change", render);
 
-  // 로그인 처리
+    // 로그인 처리 (탭 종료 시 자동 로그아웃)
     document.getElementById("loginBtn").addEventListener("click", async () => {
       loginError.textContent = "";
       try {
@@ -347,8 +369,52 @@
       }
     });
 
-    // Calibre rawJson에서 개별 북마크/하이라이트 항목 추출
-function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = "", docBookAuthor = "") {
+    function isHashLike(str) {
+      return /^[a-f0-9]{32,64}$/i.test((str || "").trim());
+    }
+
+    function extractBookMeta(parsed, fileName) {
+      const meta = (parsed && (parsed.metadata || parsed.book_metadata)) || {};
+
+      let title =
+        (parsed && (parsed.title || parsed.book_title)) ||
+        meta.title ||
+        "";
+
+      if (!title) {
+        const rawPath = (parsed && (parsed.book_path || parsed.path || parsed.filename)) || "";
+        if (rawPath) {
+          const base = String(rawPath).split(/[\\/]/).pop() || "";
+          title = base.replace(/\.[^.]+$/, "");
+        }
+      }
+
+      if (!title) {
+        const fallback = (fileName || "").replace(/\.json$/i, "");
+        title = isHashLike(fallback) ? "" : fallback;
+      }
+
+      let rawAuthors =
+        (parsed && (parsed.authors || parsed.author || parsed.book_authors)) ||
+        meta.authors ||
+        meta.author ||
+        "";
+
+      let author = "";
+      if (Array.isArray(rawAuthors)) {
+        author = rawAuthors.filter(Boolean).join(", ");
+      } else if (typeof rawAuthors === "string") {
+        author = rawAuthors.trim();
+      }
+
+      return {
+        title: String(title || "").trim(),
+        author: String(author || "").trim()
+      };
+    }
+
+    // Calibre rawJson에서 개별 북마크/하이라이트 항목 추출 (Firestore 매핑 정보 우선)
+    function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = "", docBookAuthor = "") {
       const items = [];
       let parsed;
       try {
@@ -376,6 +442,7 @@ function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = 
             if (text || note) {
               items.push({
                 bookTitle,
+                bookAuthor,
                 type: node.type || "highlight",
                 text,
                 note,
@@ -392,6 +459,13 @@ function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = 
 
       collect(parsed);
       return items;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
     }
 
     async function loadAllData(uid) {
@@ -436,16 +510,9 @@ function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = 
         render();
       } catch (err) {
         statsText.textContent = "오류 발생";
-        logseqResults.innerHTML = `<div class="empty" style="color:#ff6b6b;">불러오기 오류: ${err.message}</div>`;
+        logseqResults.innerHTML = `<div class="empty" style="color:#ff6b6b;">불러오기 오류: ${escapeHtml(err.message)}</div>`;
         calibreResults.innerHTML = "";
       }
-    }
-
-    function escapeHtml(str) {
-      return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
     }
 
     function render() {
@@ -506,8 +573,11 @@ function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = 
           card.className = "card";
           card.innerHTML = `
             <div class="card-header">
-              <span class="badge calibre">${escapeHtml(c.type.toUpperCase())}</span>
-              <span class="card-title">${escapeHtml(c.bookTitle)}</span>
+              <span class="badge calibre">${escapeHtml(String(c.type || "highlight").toUpperCase())}</span>
+              <div class="book-info">
+                ${c.bookTitle ? `<span class="card-title">${escapeHtml(c.bookTitle)}</span>` : ""}
+                ${c.bookAuthor ? `<span class="card-author">${escapeHtml(c.bookAuthor)}</span>` : ""}
+              </div>
               <div class="meta">
                 ${c.localTime ? `<span>🕒 ${c.localTime}</span>` : ""}
               </div>
@@ -519,7 +589,8 @@ function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = 
             </div>
           `;
           card.querySelector(".copy-btn").addEventListener("click", (e) => {
-            const copyText = `[${c.bookTitle}]\n${c.text}${c.note ? `\n\n메모: ${c.note}` : ""}`;
+            const headerLabel = [c.bookTitle, c.bookAuthor].filter(Boolean).join(" - ");
+            const copyText = `${headerLabel ? `[${headerLabel}]\n` : ""}${c.text}${c.note ? `\n\n메모: ${c.note}` : ""}`;
             navigator.clipboard.writeText(copyText);
             e.target.textContent = "복사됨!";
             setTimeout(() => (e.target.textContent = "내용 복사"), 1200);
@@ -530,4 +601,5 @@ function extractCalibreItems(rawJsonStr, fileName, fallbackDate, docBookTitle = 
     }
   </script>
 </body>
+</html>
 </html>
