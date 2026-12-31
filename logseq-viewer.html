@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Logseq 노트 검색기</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --surface: #1e1e1e;
+      --border: #2f2f2f;
+      --text: #e8e8e8;
+      --muted: #9e9e9e;
+      --accent: #4dabf7;
+      --journal: #51cf66;
+      --page: #cc5de8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "맑은 고딕", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(18, 18, 18, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      backdrop-filter: blur(6px);
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    header a { color: var(--muted); text-decoration: none; font-size: 13px; margin-right: 12px; }
+    header a:hover { color: var(--text); }
+    .container { max-width: 960px; margin: 20px auto; padding: 0 16px 60px; }
+
+    /* 로그인 박스 */
+    #loginBox {
+      max-width: 380px;
+      margin: 80px auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+    }
+    #loginBox h2 { margin: 0 0 16px; font-size: 18px; }
+    input[type="email"], input[type="password"], input[type="search"], select {
+      width: 100%;
+      padding: 10px 12px;
+      background: #141414;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    button {
+      padding: 8px 13px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #2b2b2b;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary { background: #1971c2; border-color: #1971c2; font-weight: bold; }
+    button:hover { opacity: 0.9; }
+
+    /* 검색 및 필터 바 */
+    .controls {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .filter-row select { width: auto; margin-bottom: 0; padding: 6px 10px; }
+    .stats { margin-left: auto; color: var(--accent); font-weight: bold; }
+
+    /* 페이지 카드 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      cursor: pointer;
+      user-select: none;
+    }
+    .card-title {
+      font-size: 16px;
+      font-weight: bold;
+      color: var(--text);
+      margin-right: auto;
+    }
+    .meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: bold;
+    }
+    .badge.journal { background: rgba(81, 207, 102, 0.16); color: var(--journal); }
+    .badge.page    { background: rgba(204, 93, 232, 0.18); color: var(--page); }
+
+    .content-box {
+      margin-top: 12px;
+      padding: 12px 14px;
+      background: #151515;
+      border: 1px solid #262626;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 14px;
+      color: #dcdcdc;
+      font-family: "맑은 고딕", monospace;
+      overflow: hidden;
+    }
+    .content-box.collapsed {
+      max-height: 220px;
+      position: relative;
+    }
+    .content-box.collapsed::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 48px;
+      background: linear-gradient(transparent, #151515);
+      pointer-events: none;
+    }
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .card-actions button { padding: 4px 10px; font-size: 12px; }
+    mark { background: #fab005; color: #000; padding: 0 2px; border-radius: 2px; }
+    .hidden { display: none !important; }
+    .msg { text-align: center; color: var(--muted); padding: 40px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🗂️ Logseq 노트 검색기</h1>
+    </div>
+    <div id="userControls" class="hidden">
+      <a href="./index.html">홈</a>
+      <a href="./calibre-viewer.html">Calibre</a>
+      <span id="userEmail" style="font-size:13px; color:var(--muted); margin-right:10px;"></span>
+      <button id="refreshBtn">새로고침</button>
+      <button id="logoutBtn">로그아웃</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- 로그인 화면 -->
+    <div id="loginBox">
+      <h2>Firebase 로그인</h2>
+      <input id="emailInput" type="email" placeholder="이메일 주소" />
+      <input id="pwInput" type="password" placeholder="비밀번호" />
+      <button id="loginBtn" class="primary" style="width:100%;">로그인</button>
+      <p id="loginError" style="color:#ff6b6b; font-size:13px; margin-top:10px;"></p>
+    </div>
+
+    <!-- 메인 검색 화면 -->
+    <div id="appBox" class="hidden">
+      <div class="controls">
+        <input id="searchInput" type="search" placeholder="페이지 제목 또는 블록 본문 검색..." />
+        <div class="filter-row">
+          <select id="typeFilter">
+            <option value="all">전체 (페이지 + 저널)</option>
+            <option value="page">일반 페이지만</option>
+            <option value="journal">저널(일기)만</option>
+          </select>
+          <select id="sortOrder">
+            <option value="newest">최근 수정순</option>
+            <option value="oldest">오래된 순</option>
+            <option value="title">제목 가나다순</option>
+            <option value="blocks">블록 많은 순</option>
+          </select>
+          <span id="statsText" class="stats">로딩 중...</span>
+        </div>
+      </div>
+
+      <div id="results"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    // [필수 수정] 본인 프로젝트의 웹 API 키를 입력하세요.
+    const firebaseConfig = {
+      apiKey: "YOUR_WEB_API_KEY",
+      authDomain: "pclogsync.firebaseapp.com",
+      projectId: "pclogsync"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let allPages = [];
+
+    const loginBox = document.getElementById("loginBox");
+    const appBox = document.getElementById("appBox");
+    const userControls = document.getElementById("userControls");
+    const userEmail = document.getElementById("userEmail");
+    const loginError = document.getElementById("loginError");
+    const resultsEl = document.getElementById("results");
+    const statsText = document.getElementById("statsText");
+    const searchInput = document.getElementById("searchInput");
+    const typeFilter = document.getElementById("typeFilter");
+    const sortOrder = document.getElementById("sortOrder");
+
+    // 로그인 처리
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      loginError.textContent = "";
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          document.getElementById("emailInput").value.trim(),
+          document.getElementById("pwInput").value
+        );
+      } catch (e) {
+        loginError.textContent = "로그인 실패: " + e.message;
+      }
+    });
+
+    document.getElementById("pwInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") document.getElementById("loginBtn").click();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => signOut(auth));
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      if (auth.currentUser) loadPages(auth.currentUser.uid);
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loginBox.classList.add("hidden");
+        appBox.classList.remove("hidden");
+        userControls.classList.remove("hidden");
+        userEmail.textContent = user.email;
+        loadPages(user.uid);
+      } else {
+        loginBox.classList.remove("hidden");
+        appBox.classList.add("hidden");
+        userControls.classList.add("hidden");
+        allPages = [];
+      }
+    });
+
+    async function loadPages(uid) {
+      resultsEl.innerHTML = `<div class="msg">Firestore에서 Logseq 페이지를 불러오는 중...</div>`;
+      statsText.textContent = "로딩 중...";
+      allPages = [];
+
+      try {
+        const snap = await getDocs(collection(db, "users", uid, "logseq_pages"));
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          allPages.push({
+            id: docSnap.id,
+            title: d.title || docSnap.id,
+            isJournal: Boolean(d.isJournal),
+            blockCount: Number(d.blockCount || 0),
+            updatedAt: d.updatedAt || d.syncedAt || "",
+            content: d.content || ""
+          });
+        });
+        render();
+      } catch (err) {
+        resultsEl.innerHTML = `<div class="msg" style="color:#ff6b6b;">불러오기 오류: ${err.message}</div>`;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function highlightKeyword(text, kw) {
+      const safe = escapeHtml(text);
+      if (!kw) return safe;
+      const escapedKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return safe.replace(new RegExp(`(${escapedKw})`, "gi"), "<mark>$1</mark>");
+    }
+
+    function render() {
+      const kw = searchInput.value.trim();
+      const kwLower = kw.toLowerCase();
+      const typeVal = typeFilter.value;
+      const order = sortOrder.value;
+
+      let filtered = allPages.filter((p) => {
+        if (typeVal === "journal" && !p.isJournal) return false;
+        if (typeVal === "page" && p.isJournal) return false;
+        if (kwLower) {
+          const haystack = `${p.title}\n${p.content}`.toLowerCase();
+          if (!haystack.includes(kwLower)) return false;
+        }
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        if (order === "newest") return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+        if (order === "oldest") return (a.updatedAt || "").localeCompare(b.updatedAt || "");
+        if (order === "title")  return a.title.localeCompare(b.title, "ko");
+        if (order === "blocks") return b.blockCount - a.blockCount;
+        return 0;
+      });
+
+      statsText.textContent = `검색 결과: ${filtered.length}개 (전체 ${allPages.length}개)`;
+
+      if (filtered.length === 0) {
+        resultsEl.innerHTML = `<div class="msg">조건에 맞는 페이지가 없습니다.</div>`;
+        return;
+      }
+
+      const displayList = filtered.slice(0, 150);
+      resultsEl.innerHTML = "";
+
+      displayList.forEach((p) => {
+        const card = document.createElement("div");
+        card.className = "card";
+        const dateStr = p.updatedAt ? p.updatedAt.slice(0, 16).replace("T", " ") : "-";
+        const isLong = p.content.split("\n").length > 8 || p.content.length > 500;
+        const startCollapsed = isLong && !kw;
+
+        card.innerHTML = `
+          <div class="card-header">
+            <span class="badge ${p.isJournal ? "journal" : "page"}">${p.isJournal ? "JOURNAL" : "PAGE"}</span>
+            <span class="card-title">${highlightKeyword(p.title, kw)}</span>
+            <div class="meta">
+              <span>블록 ${p.blockCount}개</span>
+              <span>🕒 ${escapeHtml(dateStr)}</span>
+            </div>
+          </div>
+          <div class="content-box ${startCollapsed ? "collapsed" : ""}">${highlightKeyword(p.content, kw)}</div>
+          <div class="card-actions">
+            ${isLong ? `<button class="toggle-btn">${startCollapsed ? "전체 펼치기" : "접기"}</button>` : ""}
+            <button class="copy-btn">내용 복사</button>
+          </div>
+        `;
+
+        const contentBox = card.querySelector(".content-box");
+        const toggleBtn = card.querySelector(".toggle-btn");
+
+        const toggleExpand = () => {
+          if (!toggleBtn) return;
+          const collapsed = contentBox.classList.toggle("collapsed");
+          toggleBtn.textContent = collapsed ? "전체 펼치기" : "접기";
+        };
+
+        if (toggleBtn) {
+          toggleBtn.addEventListener("click", toggleExpand);
+          card.querySelector(".card-header").addEventListener("click", toggleExpand);
+        }
+
+        card.querySelector(".copy-btn").addEventListener("click", (e) => {
+          navigator.clipboard.writeText(`# ${p.title}\n\n${p.content}`);
+          e.target.textContent = "복사됨!";
+          setTimeout(() => (e.target.textContent = "내용 복사"), 1200);
+        });
+
+        resultsEl.appendChild(card);
+      });
+    }
+
+    [searchInput, typeFilter, sortOrder].forEach((el) => {
+      el.addEventListener("input", render);
+      el.addEventListener("change", render);
+    });
+  </script>
+</body>
+</html>
