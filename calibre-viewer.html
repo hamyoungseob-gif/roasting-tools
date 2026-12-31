@@ -86,7 +86,7 @@
       font-size: 13px;
       color: var(--muted);
     }
-    .filter-row select { width: auto; max-width: 340px; margin-bottom: 0; padding: 6px 10px; }
+    .filter-row select { width: auto; max-width: 380px; margin-bottom: 0; padding: 6px 10px; }
     .stats { margin-left: auto; color: var(--accent); font-weight: bold; }
 
     /* 카드 */
@@ -104,10 +104,20 @@
       gap: 12px;
       margin-bottom: 10px;
     }
+    .book-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 8px;
+    }
     .card-title {
       font-size: 15px;
       font-weight: bold;
       color: var(--text);
+    }
+    .card-author {
+      font-size: 13px;
+      color: var(--muted);
     }
     .card-date {
       font-size: 12px;
@@ -165,7 +175,7 @@
     <!-- 메인 검색 화면 -->
     <div id="appBox" class="hidden">
       <div class="controls">
-        <input id="searchInput" type="search" placeholder="책 제목, 본문, 메모 검색..." />
+        <input id="searchInput" type="search" placeholder="책 제목, 저자, 본문, 메모 검색..." />
         <div class="filter-row">
           <select id="bookFilter">
             <option value="all">전체 책</option>
@@ -268,6 +278,52 @@
       return `${y}-${m}-${d}`;
     }
 
+    function isHashLike(str) {
+      return /^[a-f0-9]{32,64}$/i.test((str || "").trim());
+    }
+
+    function extractBookMeta(parsed, fileName) {
+      const meta = (parsed && (parsed.metadata || parsed.book_metadata)) || {};
+
+      // 1) 제목 추출
+      let title =
+        (parsed && (parsed.title || parsed.book_title)) ||
+        meta.title ||
+        "";
+
+      if (!title) {
+        const rawPath = (parsed && (parsed.book_path || parsed.path || parsed.filename)) || "";
+        if (rawPath) {
+          const base = String(rawPath).split(/[\\/]/).pop() || "";
+          title = base.replace(/\.[^.]+$/, "");
+        }
+      }
+
+      if (!title) {
+        const fallback = (fileName || "").replace(/\.json$/i, "");
+        title = isHashLike(fallback) ? "" : fallback;
+      }
+
+      // 2) 저자 추출
+      let rawAuthors =
+        (parsed && (parsed.authors || parsed.author || parsed.book_authors)) ||
+        meta.authors ||
+        meta.author ||
+        "";
+
+      let author = "";
+      if (Array.isArray(rawAuthors)) {
+        author = rawAuthors.filter(Boolean).join(", ");
+      } else if (typeof rawAuthors === "string") {
+        author = rawAuthors.trim();
+      }
+
+      return {
+        title: String(title || "").trim(),
+        author: String(author || "").trim()
+      };
+    }
+
     function extractCalibreItems(rawJsonStr, fileName, fallbackDate) {
       const items = [];
       let parsed;
@@ -277,7 +333,7 @@
         return items;
       }
 
-      const bookTitle = (parsed && parsed.title) ? parsed.title : fileName.replace(/\.json$/i, "");
+      const { title: bookTitle, author: bookAuthor } = extractBookMeta(parsed, fileName);
 
       function collect(node) {
         if (!node) return;
@@ -294,6 +350,7 @@
             if (text || note) {
               items.push({
                 bookTitle,
+                bookAuthor,
                 text,
                 note,
                 timestamp: ts,
@@ -324,7 +381,7 @@
           const extracted = extractCalibreItems(d.rawJson || "", d.fileName || docSnap.id, d.lastModified || "");
           extracted.forEach((item) => {
             allItems.push(item);
-            bookSet.add(item.bookTitle);
+            if (item.bookTitle) bookSet.add(item.bookTitle);
           });
         });
 
@@ -366,7 +423,7 @@
       let filtered = allItems.filter((item) => {
         if (selectedBook !== "all" && item.bookTitle !== selectedBook) return false;
         if (kwLower) {
-          const haystack = `${item.bookTitle}\n${item.text}\n${item.note}`.toLowerCase();
+          const haystack = `${item.bookTitle}\n${item.bookAuthor}\n${item.text}\n${item.note}`.toLowerCase();
           if (!haystack.includes(kwLower)) return false;
         }
         return true;
@@ -375,7 +432,7 @@
       filtered.sort((a, b) => {
         if (order === "newest") return (b.timestamp || "").localeCompare(a.timestamp || "");
         if (order === "oldest") return (a.timestamp || "").localeCompare(b.timestamp || "");
-        if (order === "book")   return a.bookTitle.localeCompare(b.bookTitle, "ko");
+        if (order === "book")   return (a.bookTitle || "").localeCompare(b.bookTitle || "", "ko");
         return 0;
       });
 
@@ -394,7 +451,10 @@
         card.className = "card";
         card.innerHTML = `
           <div class="card-header">
-            <span class="card-title">${highlightKeyword(item.bookTitle, kw)}</span>
+            <div class="book-info">
+              ${item.bookTitle ? `<span class="card-title">${highlightKeyword(item.bookTitle, kw)}</span>` : ""}
+              ${item.bookAuthor ? `<span class="card-author">${highlightKeyword(item.bookAuthor, kw)}</span>` : ""}
+            </div>
             ${item.dateStr ? `<span class="card-date">${escapeHtml(item.dateStr)}</span>` : ""}
           </div>
           ${item.text ? `<div class="content-box">${highlightKeyword(item.text, kw)}</div>` : ""}
